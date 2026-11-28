@@ -1,6 +1,6 @@
 {
   "name": "cplx",
-  "version-semver": "0.4.0",
+  "version-semver": "0.4.1",
   "description": "Strict C99 Annex G complex arithmetic headers for C++20 and CUDA, hypercomplex algebras, geometry, and optional fused CUDA C-ABI ops",
   "homepage": "https://github.com/shiva2321/Cuda_complex",
   "license": "Apache-2.0",

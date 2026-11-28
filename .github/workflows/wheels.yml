@@ -9,20 +9,22 @@ jobs:
   build-linux-wheel:
     runs-on: ubuntu-24.04
     container:
-      image: nvidia/cuda:12.8.0-devel-ubuntu24.04
+      image: nvidia/cuda:12.8.0-devel-ubuntu22.04
     steps:
       - uses: actions/checkout@v4
-      - name: Install build & auditwheel tools
+      - name: Install Python 3.11 and build/auditwheel tools
         run: |
           apt-get update && apt-get install -y --no-install-recommends \
-            python3-dev python3-venv python3-pip cmake ninja-build git patchelf
-      - name: Build portable multi-arch abi3 manylinux wheel
+            python3.11 python3.11-dev python3.11-venv git patchelf
+          python3.11 -m venv /opt/build-venv
+          /opt/build-venv/bin/pip install --upgrade pip "setuptools>=77" cmake ninja build wheel auditwheel twine
+      - name: Build portable multi-arch abi3 manylinux_2_35 wheel
         env:
           CPLX_ARCHS: portable
+          PATH: /opt/build-venv/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
         run: |
-          python3 -m pip install --break-system-packages "setuptools>=77" build wheel auditwheel twine
-          python3 -m build --wheel --no-isolation --outdir dist_raw
-          auditwheel repair --plat manylinux_2_39_x86_64 --exclude libcplx_ops.so -w dist dist_raw/*.whl
+          python -m build --wheel --no-isolation --outdir dist_raw
+          auditwheel repair --plat manylinux_2_35_x86_64 --exclude libcplx_ops.so -w dist dist_raw/*.whl
           twine check dist/*.whl
           ls -lh dist/
       - uses: actions/upload-artifact@v4

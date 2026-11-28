@@ -44,24 +44,17 @@ Standard CUDA complex headers (`cuComplex`, `thrust::complex`, `cuda::std::compl
 
 ### 1. Install (`cplx_torch` — Python 3.11+)
 
-Prebuilt portable multi-arch wheels (`sm_75..sm_120` + `compute_120` PTX) and CPU-only wheels are published on [GitHub Releases (`v0.4.0`)](https://github.com/shiva2321/Cuda_complex/releases/tag/v0.4.0):
-
 ```bash
-# Prebuilt Windows CUDA wheel (Python 3.11–3.14, sm_75..sm_120 + PTX)
-pip install https://github.com/shiva2321/Cuda_complex/releases/download/v0.4.0/cplx_torch-0.4.0-cp311-abi3-win_amd64.whl
-
-# Prebuilt Linux x86_64 CUDA wheel (Python 3.11–3.14, sm_75..sm_120 + PTX)
-pip install https://github.com/shiva2321/Cuda_complex/releases/download/v0.4.0/cplx_torch-0.4.0-cp311-abi3-linux_x86_64.whl
-
-# Prebuilt pure-Python CPU wheel (no CUDA toolkit required; full CPU parity fallback)
-pip install https://github.com/shiva2321/Cuda_complex/releases/download/v0.4.0/cplx_torch-0.4.0-py3-none-any.whl
+# Install directly from PyPI (prebuilt cp311-abi3 CUDA wheels for Windows & Linux manylinux_2_35+, plus CPU fallback)
+pip install cplx-torch
 
 # Or build directly from source (editable / custom SM architecture)
 pip install --no-build-isolation --no-deps -e .
 CPLX_ARCHS=86 pip install --no-build-isolation --no-deps -e .
+CPLX_CPU_ONLY=1 pip install --no-build-isolation --no-deps -e .
 ```
 
-C++ ecosystem packaging recipes are also provided in [`packaging/`](packaging/): CMake `find_package(cplx CONFIG REQUIRED)`, vcpkg overlay port (`packaging/vcpkg/ports/cplx/`), Conan 2 (`packaging/conan/conanfile.py`), and conda-forge (`packaging/conda/meta.yaml`). Automated PyPI Trusted Publishing is configured in [`.github/workflows/wheels.yml`](.github/workflows/wheels.yml).
+Prebuilt portable multi-arch wheels (`sm_75..sm_120` + `compute_120` PTX) and checksums are also published on [GitHub Releases](https://github.com/shiva2321/Cuda_complex/releases). C++ ecosystem packaging recipes are provided in [`packaging/`](packaging/): CMake `find_package(cplx CONFIG REQUIRED)`, vcpkg overlay port (`packaging/vcpkg/ports/cplx/`), Conan 2 (`packaging/conan/conanfile.py`), and conda-forge (`packaging/conda/meta.yaml`).
 
 ### 2. PyTorch Complex CVNN & `O(1)`-VRAM Flash Modulus Attention
 
