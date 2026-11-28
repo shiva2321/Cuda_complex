@@ -15,9 +15,9 @@ jobs:
       - name: Install Python 3.11 and build/auditwheel tools
         run: |
           apt-get update && apt-get install -y --no-install-recommends \
-            python3.11 python3.11-dev python3.11-venv git patchelf
+            python3.11 python3.11-dev python3.11-venv git
           python3.11 -m venv /opt/build-venv
-          /opt/build-venv/bin/pip install --upgrade pip "setuptools>=77" cmake ninja build wheel auditwheel twine
+          /opt/build-venv/bin/pip install --upgrade pip "setuptools>=77" "patchelf>=0.14.5" cmake ninja build wheel auditwheel twine
       - name: Build portable multi-arch abi3 manylinux_2_35 wheel
         env:
           CPLX_ARCHS: portable
