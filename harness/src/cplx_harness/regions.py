@@ -16,6 +16,7 @@ REGIONS: dict[str, str] = {
     "cut_neg_real": "Negative real axis (re < 0, im = +-0)",
     "cut_imag_axis": "Branch cut on imaginary axis (re = +-0, |im| > 1)",
     "near_unit_circle": "Points on and within 16 ULP of the unit circle |z| = 1",
+    "exp_overflow_band": "Critical exp/trig scaling band where exp(x) overflows max_finite while scaled exp(x)*cos/sin(y) remains representable ([10.5,18] f16, [88,103.5] f32/bf16, [709,745] f64)",
 }
 
 _FORMAT_SPEC: dict[str, tuple[int, int, int, int]] = {
@@ -164,6 +165,28 @@ def sample(region: str, dtype: str, n: int, seed: int) -> np.ndarray:
         radius = 1.0 + rng.integers(-16, 17, size=n) * u
         re = radius * np.cos(theta)
         im = radius * np.sin(theta)
+        return _pack_complex(dtype, re, im)
+
+    if region == "exp_overflow_band":
+        band_bounds = {
+            "f16": (10.5, 18.0),
+            "bf16": (88.0, 103.5),
+            "f32": (88.0, 103.5),
+            "f64": (709.0, 745.0),
+        }
+        lo, hi = band_bounds[dtype]
+        mag = rng.uniform(lo, hi, size=n)
+        sgn_im = np.where(rng.integers(0, 2, size=n, dtype=bool), 1.0, -1.0)
+        # Half near multiples of pi/2 (so cos/sin is tiny -> finite product), half uniform in [-10, 10]
+        k_half = rng.integers(-6, 7, size=n)
+        near_zero_trig = k_half * (0.5 * np.pi) + rng.uniform(-1e-3, 1e-3, size=n)
+        unif_angle = rng.uniform(-10.0, 10.0, size=n)
+        other = np.where(rng.integers(0, 2, size=n, dtype=bool), near_zero_trig, unif_angle)
+        swap = rng.integers(0, 2, size=n, dtype=bool)
+        # Real band strictly positive (+lo..+hi) so exp(x) tests overflow scaling, not subnormal underflow;
+        # imaginary band signed (+-lo..+-hi) so sin/cos test both half-planes.
+        re = np.where(swap, other, mag)
+        im = np.where(swap, mag * sgn_im, other)
         return _pack_complex(dtype, re, im)
 
     raise AssertionError(f"Unhandled region: {region}")

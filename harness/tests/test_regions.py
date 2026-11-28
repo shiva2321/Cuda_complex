@@ -63,3 +63,12 @@ def test_cut_imag_axis() -> None:
     assert np.all(np.abs(z.imag) > 1.0)
     signs = np.signbit(z.real)
     assert np.any(signs) and np.any(~signs)
+
+
+def test_exp_overflow_band_f32_and_f64() -> None:
+    z32 = sample("exp_overflow_band", "f32", 500, seed=13)
+    m32 = np.maximum(np.abs(z32.real), np.abs(z32.imag))
+    assert np.all((m32 >= 87.9) & (m32 <= 103.6))
+    z64 = sample("exp_overflow_band", "f64", 500, seed=13)
+    m64 = np.maximum(np.abs(z64.real), np.abs(z64.imag))
+    assert np.all((m64 >= 708.9) & (m64 <= 745.1))

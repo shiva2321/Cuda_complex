@@ -1,5 +1,6 @@
 # Build outputs
 build/
+dist/
 out/
 
 # Python virtual environments and caches
@@ -12,6 +13,7 @@ __pycache__/
 
 # Ephemeral run reports (reports/baseline/ is tracked)
 reports/runs/
+reports/host-*.json
 
 # Compiled test binaries and temporary installer artifacts
 *.exe
@@ -28,3 +30,4 @@ python/cplx_torch/_native/*.lib
 python/cplx_torch/_native/*.exp
 bench/smoke/
 scripts/_profile_tmp.py
+scripts/_wsl_*.sh

@@ -2,7 +2,7 @@ vcpkg_from_github(
     OUT_SOURCE_PATH SOURCE_PATH
     REPO shiva2321/Cuda_complex
     REF "v${VERSION}"
-    SHA512 0 # Update with `vcpkg hash` after v0.4.0 tag tarball is published
+    SHA512 f5b53c122ecaebd85d96242f2024059dcaca01b32262ebcb329e8e1aefcb66f2772390fc901f2d475977a29592cbf3611cbea09c140e5abe63454d83de0052b4
     HEAD_REF main
 )
 
