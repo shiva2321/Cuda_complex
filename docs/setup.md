@@ -110,5 +110,7 @@ python scripts/build_python.py --archs portable
 ```
 
 ### Benchmark & PyTorch `2.15.0+cu132` Environment Notes
-- On this machine, competitor and PyTorch CUDA benchmarks were run in an isolated `Python 3.12.10` environment ([`.venv_bench`](../.venv_bench)) containing `torch 2.15.0+cu132`, `cupy-cuda13x 14.2.0`, `torchcvnn 0.10.0`, `complextorch 2.1.1`, `complexPyTorch 0.4`, `torchkbnufft 1.5.2`, `torch-hd 5.8.4`, `numpy 2.5.5`, `scipy 1.18.1`, and `pytest 9.2.0`.
-- `cufinufft 2.5.1` on PyPI publishes Linux `manylinux` wheels only (no Windows wheel) and requires a Linux environment for benchmarking.
+- `pyproject.toml` declares `torch>=2.1` as the minimum Python DLPack API surface (`torch.library.custom_op` registration automatically activates on `torch>=2.4`), while local verification was executed exclusively on `torch 2.15.0+cu132` (`Python 3.12.10`, [`.venv_bench`](../.venv_bench)).
+- Wheel builds (`setup.py`) tag native CUDA wheels as `cp311-abi3-<platform>` (verified locally as `cplx_torch-0.3.0-cp311-abi3-win_amd64.whl`) and `CPLX_CPU_ONLY=1` builds as pure-Python `py3-none-any` excluding `_native/*` binaries. Note that `.github/workflows/wheels.yml` targets `nvidia/cuda:12.8.0-devel-ubuntu24.04` in GitHub Actions and has not been executed locally (`CUDA 13.5` is installed on this host).
+- Competitor versions audited on Windows: `cupy-cuda13x 14.2.0`, `torchcvnn 0.10.0`, `complextorch 2.1.1`, `complexPyTorch 0.4`, `torchkbnufft 1.5.2`, `torch-hd 5.8.4`, `numpy 2.5.5`, `scipy 1.18.1`, `pytest 9.2.0`.
+- `cufinufft 2.5.1` (Linux `manylinux` wheels) was benchmarked head-to-head on WSL2 Ubuntu (`reports/bench/cufinufft_wsl.json`).

@@ -438,7 +438,7 @@ def complex_layernorm(
     beta: torch.Tensor | None = None,
     eps: float = 1e-5,
 ) -> torch.Tensor:
-    if not use_cuda_native(x):
+    if not use_cuda_native(x) or x.dtype == torch.cdouble:
         return _cpu.complex_layernorm(x, gamma, beta, eps=eps)
     return _ComplexLayerNormFn.apply(x, gamma, beta, eps)
 
@@ -448,7 +448,7 @@ def complex_rmsnorm(
     gamma: torch.Tensor | None = None,
     eps: float = 1e-5,
 ) -> torch.Tensor:
-    if not use_cuda_native(x):
+    if not use_cuda_native(x) or x.dtype == torch.cdouble:
         return _cpu.complex_rmsnorm(x, gamma, eps=eps)
     return _ComplexRMSNormFn.apply(x, gamma, eps)
 
@@ -1034,7 +1034,7 @@ def complex_batch_norm(
     momentum: float = 0.1,
     eps: float = 1e-5,
 ) -> torch.Tensor:
-    if not use_cuda_native(x):
+    if not use_cuda_native(x) or x.dtype == torch.cdouble:
         return _cpu.complex_batch_norm(x, running_mean, running_cov, weight, bias, training=training, momentum=momentum, eps=eps)
     return _ComplexBatchNormFn.apply(x, weight, bias, running_mean, running_cov, training, momentum, eps)
 
@@ -1046,7 +1046,7 @@ def complex_group_norm(
     bias: torch.Tensor | None = None,
     eps: float = 1e-5,
 ) -> torch.Tensor:
-    if not use_cuda_native(x):
+    if not use_cuda_native(x) or x.dtype == torch.cdouble:
         return _cpu.complex_group_norm(x, num_groups, weight, bias, eps=eps)
     return _ComplexGroupNormFn.apply(x, num_groups, weight, bias, eps)
 

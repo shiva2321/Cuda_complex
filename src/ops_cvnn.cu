@@ -1857,7 +1857,12 @@ CPLX_API int32_t cplx_batch_norm_bwd(const cplx_tensor_desc_t* grad_out,
         if (grad_beta->dtype == CPLX_DTYPE_CFLOAT) {
             tmp_gb = reinterpret_cast<float*>(grad_beta->data);
         } else {
-            cudaMallocAsync(&tmp_gb, static_cast<size_t>(C * 2) * sizeof(float), stream);
+            const cudaError_t aerr = cudaMallocAsync(&tmp_gb, static_cast<size_t>(C * 2) * sizeof(float), stream);
+            if (aerr != cudaSuccess) {
+                cudaFreeAsync(d_accum, stream);
+                cudaFreeAsync(d_coeffs, stream);
+                return cplx::internal::fail_cuda(aerr, "cudaMallocAsync bn_bwd grad_beta");
+            }
         }
         cudaMemsetAsync(tmp_gb, 0, static_cast<size_t>(C * 2) * sizeof(float), stream);
     }
@@ -1954,8 +1959,12 @@ CPLX_API int32_t cplx_group_norm_bwd(const cplx_tensor_desc_t* grad_out,
     float* tmp_gb = nullptr;
     if (grad_gamma != nullptr) cudaMemsetAsync(grad_gamma->data, 0, static_cast<size_t>(C * 3) * sizeof(float), stream);
     if (grad_beta != nullptr) {
-        if (grad_beta->dtype == CPLX_DTYPE_CFLOAT) tmp_gb = reinterpret_cast<float*>(grad_beta->data);
-        else cudaMallocAsync(&tmp_gb, static_cast<size_t>(C * 2) * sizeof(float), stream);
+        if (grad_beta->dtype == CPLX_DTYPE_CFLOAT) {
+            tmp_gb = reinterpret_cast<float*>(grad_beta->data);
+        } else {
+            const cudaError_t aerr = cudaMallocAsync(&tmp_gb, static_cast<size_t>(C * 2) * sizeof(float), stream);
+            if (aerr != cudaSuccess) return cplx::internal::fail_cuda(aerr, "cudaMallocAsync gn_bwd grad_beta");
+        }
         cudaMemsetAsync(tmp_gb, 0, static_cast<size_t>(C * 2) * sizeof(float), stream);
     }
 

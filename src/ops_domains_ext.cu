@@ -986,8 +986,12 @@ CPLX_API int32_t cplx_rf_memory_poly_bwd(const cplx_tensor_desc_t* grad_out,
     float* gc_f = nullptr;
     const bool gc_cf32 = (grad_coef != nullptr && grad_coef->dtype == CPLX_DTYPE_CFLOAT);
     if (grad_coef != nullptr) {
-        if (gc_cf32) gc_f = reinterpret_cast<float*>(grad_coef->data);
-        else cudaMallocAsync(&gc_f, static_cast<size_t>(nc * 2) * sizeof(float), stream);
+        if (gc_cf32) {
+            gc_f = reinterpret_cast<float*>(grad_coef->data);
+        } else {
+            const cudaError_t aerr = cudaMallocAsync(&gc_f, static_cast<size_t>(nc * 2) * sizeof(float), stream);
+            if (aerr != cudaSuccess) return cplx::internal::fail_cuda(aerr, "cudaMallocAsync rf_mem_poly grad_coef");
+        }
         cudaMemsetAsync(gc_f, 0, static_cast<size_t>(nc * 2) * sizeof(float), stream);
     }
 

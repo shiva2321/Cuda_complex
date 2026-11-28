@@ -194,3 +194,111 @@ TEST_CASE("expfam extended range, double log in f32 pow, unit circle log") {
     CHECK(hd[6] == doctest::Approx(1e-12).epsilon(1e-12));
     CHECK(hd[7] == doctest::Approx(-2e-12).epsilon(1e-12));
 }
+
+namespace {
+__global__ void k_exp_overflow_band_f32(const cplx::cfloat* in,
+                                        cplx::cfloat* out_exp,
+                                        cplx::cfloat* out_sin,
+                                        cplx::cfloat* out_cos,
+                                        int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) {
+        out_exp[i] = cplx::exp(in[i]);
+        // sin(y + i*x) and cos(y + i*x) exercise exp_extended_split at |Im| = x in [88, 103]
+        cplx::cfloat iz(in[i].imag(), in[i].real());
+        out_sin[i] = cplx::sin(iz);
+        out_cos[i] = cplx::cos(iz);
+    }
+}
+
+__global__ void k_exp_overflow_band_f64(const cplx::cdouble* in, cplx::cdouble* out_exp, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) out_exp[i] = cplx::exp(in[i]);
+}
+}  // namespace
+
+TEST_CASE("exp/sin/cos critical near-overflow 88/709 band scan") {
+    constexpr int kN = 1024;
+    std::vector<cplx::cfloat> in_f(kN);
+    for (int i = 0; i < kN; ++i) {
+        // Sweep Re in [88.0, 96.0] with angles near pi/2 so cos(y) is small and exp(x)*cos(y) is finite,
+        // plus Re in [88.0, 88.72] across arbitrary angles where exp(x) > FLT_MAX/2 yet finite.
+        float x, y;
+        if (i < kN / 2) {
+            x = 88.0f + 0.71f * (static_cast<float>(i) / static_cast<float>(kN / 2));
+            y = -3.0f + 6.0f * (static_cast<float>(i * 37 % (kN / 2)) / static_cast<float>(kN / 2));
+        } else {
+            int j = i - kN / 2;
+            x = 88.73f + 7.0f * (static_cast<float>(j) / static_cast<float>(kN / 2));
+            y = 1.57079632679f + 1e-4f * static_cast<float>((j % 17) - 8);
+        }
+        in_f[i] = cplx::cfloat(x, y);
+    }
+
+    cplx_test::DeviceBuffer<cplx::cfloat> d_in(kN), d_exp(kN), d_sin(kN), d_cos(kN);
+    d_in.upload(in_f.data(), kN);
+    k_exp_overflow_band_f32<<<(kN + 255) / 256, 256>>>(d_in.data(), d_exp.data(), d_sin.data(), d_cos.data(), kN);
+    CPLX_CUDA_CHECK(cudaGetLastError());
+    CPLX_CUDA_CHECK(cudaDeviceSynchronize());
+
+    std::vector<cplx::cfloat> h_exp(kN), h_sin(kN), h_cos(kN);
+    d_exp.download(h_exp.data(), kN);
+    d_sin.download(h_sin.data(), kN);
+    d_cos.download(h_cos.data(), kN);
+
+    double max_err_u_exp = 0.0;
+    double max_err_u_trig = 0.0;
+    constexpr double kUf32 = 5.960464477539063e-8;  // 2^-24
+    for (int i = 0; i < kN; ++i) {
+        const double xd = static_cast<double>(in_f[i].real());
+        const double yd = static_cast<double>(in_f[i].imag());
+        const double ex = std::exp(xd);
+        const double ref_re = ex * std::cos(yd);
+        const double ref_im = ex * std::sin(yd);
+        if (std::isfinite(static_cast<float>(ref_re)) && std::isfinite(static_cast<float>(ref_im))) {
+            const double mag = std::hypot(ref_re, ref_im);
+            const double err = std::hypot(static_cast<double>(h_exp[i].real()) - ref_re,
+                                          static_cast<double>(h_exp[i].imag()) - ref_im);
+            const double u = err / (mag * kUf32);
+            if (u > max_err_u_exp) max_err_u_exp = u;
+        }
+        // sin(y + i*x) = sin(y)*cosh(x) + i*cos(y)*sinh(x) ~= 0.5*exp(x)*(sin(y) + i*cos(y))
+        const double sr = 0.5 * ex * std::sin(yd);
+        const double si = 0.5 * ex * std::cos(yd);
+        if (std::isfinite(static_cast<float>(sr)) && std::isfinite(static_cast<float>(si))) {
+            const double mag = std::hypot(sr, si);
+            const double err = std::hypot(static_cast<double>(h_sin[i].real()) - sr,
+                                          static_cast<double>(h_sin[i].imag()) - si);
+            const double u = err / (mag * kUf32);
+            if (u > max_err_u_trig) max_err_u_trig = u;
+        }
+    }
+    CHECK(max_err_u_exp <= 4.0);
+    CHECK(max_err_u_trig <= 4.0);
+
+    // f64 band scan: x in [709.0, 718.0] with y near pi/2 so exp(x)*cos(y) stays finite
+    constexpr int kNd = 256;
+    std::vector<cplx::cdouble> in_d(kNd);
+    for (int i = 0; i < kNd; ++i) {
+        const double x = 709.1 + 8.0 * (static_cast<double>(i) / static_cast<double>(kNd));
+        const double y = 1.5707963267948966 + 1e-6 * static_cast<double>((i % 13) - 6);
+        in_d[i] = cplx::cdouble(x, y);
+    }
+    cplx_test::DeviceBuffer<cplx::cdouble> d_ind(kNd), d_expd(kNd);
+    d_ind.upload(in_d.data(), kNd);
+    k_exp_overflow_band_f64<<<1, kNd>>>(d_ind.data(), d_expd.data(), kNd);
+    CPLX_CUDA_CHECK(cudaGetLastError());
+    CPLX_CUDA_CHECK(cudaDeviceSynchronize());
+    std::vector<cplx::cdouble> h_expd(kNd);
+    d_expd.download(h_expd.data(), kNd);
+    for (int i = 0; i < kNd; ++i) {
+        const double x = in_d[i].real(), y = in_d[i].imag();
+        // x in [709.1, 717.1] -> x - 10.0 in [699.1, 707.1] so exp(x - 10.0) is exact & finite,
+        // and |cos(y)| <= 1e-5 so (exp(x - 10.0) * cos(y)) * exp(10.0) is exact to ~1.5 ULP with no ln2 error.
+        const double ref_re = (std::exp(x - 10.0) * std::cos(y)) * std::exp(10.0);
+        if (std::isfinite(ref_re) && std::abs(ref_re) > 1e-290) {
+            CHECK(std::isfinite(h_expd[i].real()));
+            CHECK(std::abs(h_expd[i].real() - ref_re) <= 6.0 * std::abs(ref_re) * 1.1102230246251565e-16);
+        }
+    }
+}

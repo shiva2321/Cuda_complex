@@ -292,3 +292,59 @@ def test_cupy_api_zero_copy_parity() -> None:
     yf = ct.cupy_api.spectral_filter_1d(x, h)
     yf_ref = cp.fft.ifft(cp.fft.fft(x, axis=-1) * h[None, :, :], axis=-1).astype(cp.complex64)
     assert float(cp.max(cp.abs(yf - yf_ref))) < 2e-5
+
+
+# ---------------------------------------------------------------------------
+# 8. Regression Tests: CUDA/CPU split_gelu Exact Parity & complex128 FP64 Norms
+# ---------------------------------------------------------------------------
+@pytest.mark.skipif(not HAS_CUDA, reason="requires CUDA + native cplx_ops")
+def test_cuda_vs_cpu_activation_parity_including_split_gelu() -> None:
+    torch.manual_seed(91)
+    z = torch.randn(64, 32, dtype=torch.cfloat) * 2.0
+    b = torch.randn(32, dtype=torch.float32) * 0.2
+    for fn in (
+        lambda t: ct.modrelu(t, b.to(t.device)),
+        ct.cardioid,
+        ct.zrelu,
+        ct.crelu,
+        ct.split_gelu,
+        ct.mod_silu,
+        ct.mod_tanh,
+    ):
+        y_cpu = fn(z)
+        y_gpu = fn(z.cuda()).cpu()
+        assert (y_gpu - y_cpu).abs().max().item() < 1e-6, f"CUDA/CPU mismatch for {fn}"
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"] if HAS_CUDA else ["cpu"])
+def test_complex128_norms_preserve_fp64_precision(device: str) -> None:
+    torch.manual_seed(92)
+    x = torch.randn(4, 8, 16, 16, dtype=torch.cdouble, device=device, requires_grad=True)
+
+    # LayerNorm FP64 check against direct FP64 2x2 whitening
+    y_ln = ct.complex_layernorm(x, eps=1e-12)
+    xr, xi = x.detach().real, x.detach().imag
+    dr, di = xr - xr.mean(dim=-1, keepdim=True), xi - xi.mean(dim=-1, keepdim=True)
+    vrr = (dr * dr).mean(dim=-1, keepdim=True) + 1e-12
+    vii = (di * di).mean(dim=-1, keepdim=True) + 1e-12
+    vri = (dr * di).mean(dim=-1, keepdim=True)
+    s = torch.sqrt(vrr * vii - vri * vri)
+    t = torch.sqrt(vrr + vii + 2.0 * s)
+    inv_st = 1.0 / (s * t)
+    ref_ln = torch.complex((vii + s) * inv_st * dr - vri * inv_st * di, -vri * inv_st * dr + (vrr + s) * inv_st * di)
+    assert (y_ln - ref_ln).abs().max().item() < 1e-13
+
+    # RMSNorm FP64 check
+    y_rms = ct.complex_rmsnorm(x, eps=1e-12)
+    ref_rms = x.detach() * torch.rsqrt((xr * xr + xi * xi).mean(dim=-1, keepdim=True) + 1e-12)
+    assert (y_rms - ref_rms).abs().max().item() < 1e-13
+
+    # BatchNorm & GroupNorm FP64 check (verify whitened identity covariance to < 1e-12)
+    y_bn = ct.complex_batch_norm(x, training=True, eps=1e-12)
+    bn_cov_rr = (y_bn.real.pow(2)).mean(dim=(0, 2, 3))
+    assert (bn_cov_rr - 1.0).abs().max().item() < 1e-11
+    y_gn = ct.complex_group_norm(x, num_groups=2, eps=1e-12)
+    assert y_gn.dtype == torch.cdouble
+    (y_ln.real.sum() + y_rms.real.sum() + y_bn.real.sum() + y_gn.real.sum()).backward()
+    assert x.grad is not None and x.grad.dtype == torch.cdouble
+

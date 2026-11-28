@@ -72,7 +72,7 @@ def rotary(z: torch.Tensor, cos_t: torch.Tensor, sin_t: torch.Tensor) -> torch.T
 
 def split_gelu(z: torch.Tensor) -> torch.Tensor:
     zc, od, bf = _to_c(z)
-    return _from_c(torch.complex(F.gelu(zc.real, approximate="tanh"), F.gelu(zc.imag, approximate="tanh")), od, bf)
+    return _from_c(torch.complex(F.gelu(zc.real, approximate="none"), F.gelu(zc.imag, approximate="none")), od, bf)
 
 
 def mod_silu(z: torch.Tensor, eps: float = 1e-12) -> torch.Tensor:
@@ -139,20 +139,22 @@ def _whiten_2x2(xr: torch.Tensor, xi: torch.Tensor, reduce_dims: tuple[int, ...]
 
 
 def _apply_2x2_affine(yr: torch.Tensor, yi: torch.Tensor, gamma: torch.Tensor | None, beta: torch.Tensor | None, shape_view: tuple[int, ...]) -> tuple[torch.Tensor, torch.Tensor]:
+    rt = yr.dtype
     if gamma is not None:
-        g = gamma.float().view(*shape_view, 3)
+        g = gamma.to(rt).view(*shape_view, 3)
         grr, gii, gri = g[..., 0], g[..., 1], g[..., 2]
         yr, yi = grr * yr + gri * yi, gri * yr + gii * yi
     if beta is not None:
         bc, _, _ = _to_c(beta)
-        yr = yr + bc.real.float().view(*shape_view)
-        yi = yi + bc.imag.float().view(*shape_view)
+        yr = yr + bc.real.to(rt).view(*shape_view)
+        yi = yi + bc.imag.to(rt).view(*shape_view)
     return yr, yi
 
 
 def complex_layernorm(x: torch.Tensor, gamma: torch.Tensor | None = None, beta: torch.Tensor | None = None, eps: float = 1e-5) -> torch.Tensor:
     xc, od, bf = _to_c(x)
-    xr, xi = xc.real.float(), xc.imag.float()
+    rt = torch.float64 if xc.dtype == torch.cdouble else torch.float32
+    xr, xi = xc.real.to(rt), xc.imag.to(rt)
     yr, yi = _whiten_2x2(xr, xi, (-1,), eps)
     view = (*([1] * (xr.ndim - 1)), xr.shape[-1])
     yr, yi = _apply_2x2_affine(yr, yi, gamma, beta, view)
@@ -161,7 +163,8 @@ def complex_layernorm(x: torch.Tensor, gamma: torch.Tensor | None = None, beta: 
 
 def complex_rmsnorm(x: torch.Tensor, gamma: torch.Tensor | None = None, eps: float = 1e-5) -> torch.Tensor:
     xc, od, bf = _to_c(x)
-    xr, xi = xc.real.float(), xc.imag.float()
+    rt = torch.float64 if xc.dtype == torch.cdouble else torch.float32
+    xr, xi = xc.real.to(rt), xc.imag.to(rt)
     ms = (xr * xr + xi * xi).mean(dim=-1, keepdim=True)
     inv_rms = torch.rsqrt(ms + eps)
     y = torch.complex(xr * inv_rms, xi * inv_rms)
@@ -170,7 +173,7 @@ def complex_rmsnorm(x: torch.Tensor, gamma: torch.Tensor | None = None, eps: flo
             gc, _, _ = _to_c(gamma)
             y = y * gc.to(y.dtype)
         else:
-            y = y * gamma.float()
+            y = y * gamma.to(rt)
     return _from_c(y, od, bf)
 
 
@@ -185,7 +188,8 @@ def complex_batch_norm(
     eps: float = 1e-5,
 ) -> torch.Tensor:
     xc, od, bf = _to_c(x)
-    xr, xi = xc.real.float(), xc.imag.float()
+    rt = torch.float64 if xc.dtype == torch.cdouble else torch.float32
+    xr, xi = xc.real.to(rt), xc.imag.to(rt)
     C = xr.shape[1]
     red = (0,) + tuple(range(2, xr.ndim))
     view = (1, C) + (1,) * (xr.ndim - 2)
@@ -201,16 +205,16 @@ def complex_batch_norm(
             with torch.no_grad():
                 new_m = torch.complex(mr, mi).to(running_mean.dtype)
                 running_mean.mul_(1.0 - momentum).add_(new_m, alpha=momentum)
-                cov = torch.stack((vrr - eps, vii - eps, vri), dim=-1)
+                cov = torch.stack((vrr - eps, vii - eps, vri), dim=-1).to(running_cov.dtype)
                 running_cov.mul_(1.0 - momentum).add_(cov, alpha=momentum)
     else:
-        mr = running_mean.real.float()
-        mi = running_mean.imag.float()
+        mr = running_mean.real.to(rt)
+        mi = running_mean.imag.to(rt)
         dr = xr - mr.view(view)
         di = xi - mi.view(view)
-        vrr = running_cov[:, 0].float() + eps
-        vii = running_cov[:, 1].float() + eps
-        vri = running_cov[:, 2].float()
+        vrr = running_cov[:, 0].to(rt) + eps
+        vii = running_cov[:, 1].to(rt) + eps
+        vri = running_cov[:, 2].to(rt)
     det = (vrr * vii - vri * vri).clamp_min(eps * eps)
     s = torch.sqrt(det)
     t = torch.sqrt((vrr + vii + 2.0 * s).clamp_min(eps))
@@ -232,7 +236,8 @@ def complex_group_norm(
     eps: float = 1e-5,
 ) -> torch.Tensor:
     xc, od, bf = _to_c(x)
-    xr, xi = xc.real.float(), xc.imag.float()
+    rt = torch.float64 if xc.dtype == torch.cdouble else torch.float32
+    xr, xi = xc.real.to(rt), xc.imag.to(rt)
     N, C = xr.shape[0], xr.shape[1]
     spatial = xr.shape[2:]
     G = int(num_groups)

@@ -12,8 +12,14 @@ from setuptools.command.build_py import build_py as _build_py
 REPO_ROOT = Path(__file__).resolve().parent
 
 
+def _is_cpu_only() -> bool:
+    return os.environ.get("CPLX_CPU_ONLY", "").strip() in ("1", "true", "TRUE", "yes")
+
+
 def _run_native_build() -> None:
     if os.environ.get("CPLX_SKIP_NATIVE_BUILD", "").strip() in ("1", "true", "TRUE", "yes"):
+        return
+    if _is_cpu_only():
         return
     build_script = REPO_ROOT / "scripts" / "build_python.py"
     if not build_script.is_file():
@@ -30,11 +36,15 @@ class BuildPyWithCuda(_build_py):
     def run(self) -> None:
         _run_native_build()
         super().run()
+        if _is_cpu_only():
+            native_out = Path(self.build_lib) / "cplx_torch" / "_native"
+            if native_out.is_dir():
+                for p in native_out.iterdir():
+                    if p.suffix in (".dll", ".pyd", ".so", ".lib", ".exp"):
+                        p.unlink(missing_ok=True)
 
 
-class EditableWheelHook:
-    """Ensure editable installs (`pip install -e .`) also trigger the native build."""
-
+CMDCLASS: dict[str, type] = {"build_py": BuildPyWithCuda}
 
 try:
     from setuptools.command.editable_wheel import editable_wheel as _editable_wheel
@@ -44,22 +54,50 @@ try:
             _run_native_build()
             super().run()
 
-    CMDCLASS = {"build_py": BuildPyWithCuda, "editable_wheel": EditableWithCuda}
+    CMDCLASS["editable_wheel"] = EditableWithCuda
 except ImportError:
-    CMDCLASS = {"build_py": BuildPyWithCuda}
+    pass
 
+try:
+    from wheel.bdist_wheel import bdist_wheel as _bdist_wheel
+
+    class BdistWheelAbi3(_bdist_wheel):
+        """Tag native CUDA wheels as cp311-abi3-<platform>; keep CPLX_CPU_ONLY=1 pure."""
+
+        def finalize_options(self) -> None:
+            super().finalize_options()
+            if not _is_cpu_only():
+                self.root_is_pure = False
+
+        def get_tag(self) -> tuple[str, str, str]:
+            python, abi, plat = super().get_tag()
+            if _is_cpu_only():
+                return ("py3", "none", "any")
+            return ("cp311", "abi3", plat)
+
+    CMDCLASS["bdist_wheel"] = BdistWheelAbi3
+except ImportError:
+    pass
+
+
+_CPU_ONLY = _is_cpu_only()
 
 setup(
     packages=find_packages(where="python"),
     package_dir={"": "python"},
-    package_data={
-        "cplx_torch": [
-            "_native/*.dll",
-            "_native/*.pyd",
-            "_native/*.so",
-        ]
-    },
-    include_package_data=True,
+    package_data=(
+        {}
+        if _CPU_ONLY
+        else {
+            "cplx_torch": [
+                "_native/*.dll",
+                "_native/*.pyd",
+                "_native/*.so",
+            ]
+        }
+    ),
+    exclude_package_data=({"cplx_torch": ["_native/*"]} if _CPU_ONLY else {}),
+    include_package_data=not _CPU_ONLY,
     cmdclass=CMDCLASS,
     zip_safe=False,
 )
