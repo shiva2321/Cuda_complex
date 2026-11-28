@@ -67,6 +67,24 @@ cmake --preset cuda13.5-wsl-gcc && cmake --build --preset cuda13.5-wsl-gcc && ct
 cmake --preset cuda13.5-wsl-clang && cmake --build --preset cuda13.5-wsl-clang && ctest --preset cuda13.5-wsl-clang --output-on-failure
 ```
 
+### Installing as a System / Prefix CMake Package (`find_package(cplx CONFIG REQUIRED)`)
+
+`CMakeLists.txt` exports `cplx::cplx` (header-only) and `cplx::ops` (shared CUDA library) via `cplxConfig.cmake`, `cplxConfigVersion.cmake`, and `cplxTargets.cmake`:
+
+```bash
+cmake -S . -B build/install-stage -G Ninja -DCMAKE_BUILD_TYPE=Release -DCPLX_BUILD_TESTS=OFF -DCPLX_ARCHS=portable -DCMAKE_INSTALL_PREFIX=/usr/local
+cmake --build build/install-stage --target cplx_ops -j
+cmake --install build/install-stage
+```
+
+External projects then consume the package via:
+```cmake
+find_package(cplx CONFIG REQUIRED)
+target_link_libraries(my_app PRIVATE cplx::cplx cplx::ops) # or cplx::cplx alone
+```
+
+Verify the full install + external `find_package(cplx)` round-trip locally via [`scripts/verify_cmake_install.sh`](../scripts/verify_cmake_install.sh).
+
 ---
 
 ## 4. Installing `cplx_torch` via `pip` (Windows, Linux, or CPU-Only)

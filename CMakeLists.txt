@@ -40,7 +40,10 @@ if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
     endif()
 endif()
 
-project(CudaComplex VERSION 0.1.0 LANGUAGES CXX CUDA)
+project(CudaComplex VERSION 0.3.0 LANGUAGES CXX CUDA)
+
+include(GNUInstallDirs)
+include(CMakePackageConfigHelpers)
 
 find_package(CUDAToolkit REQUIRED)
 
@@ -62,6 +65,7 @@ add_library(cplx::cplx ALIAS cplx)
 
 target_include_directories(cplx INTERFACE
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 foreach(_inc IN LISTS CUDAToolkit_INCLUDE_DIRS)
     target_include_directories(cplx INTERFACE $<BUILD_INTERFACE:${_inc}>)
@@ -100,6 +104,7 @@ if(CPLX_BUILD_OPS)
         src/ops_domains_ext.cu
     )
     add_library(cplx::ops ALIAS cplx_ops)
+    set_target_properties(cplx_ops PROPERTIES EXPORT_NAME ops)
     target_link_libraries(cplx_ops PRIVATE cplx::cplx cplx_flag_profile)
     target_compile_definitions(cplx_ops
         PRIVATE CPLX_OPS_EXPORTS
@@ -120,4 +125,43 @@ if(BUILD_TESTING)
 endif()
 if(CPLX_BUILD_BENCH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/bench/CMakeLists.txt")
     add_subdirectory(bench)
+endif()
+
+# CMake package install rules: enables find_package(cplx CONFIG REQUIRED)
+option(CPLX_INSTALL "Generate CMake install target for cplx::cplx and cplx::ops" ON)
+if(CPLX_INSTALL)
+    set(_cplx_install_targets cplx cplx_flag_profile)
+    if(CPLX_BUILD_OPS)
+        list(APPEND _cplx_install_targets cplx_ops)
+    endif()
+    install(TARGETS ${_cplx_install_targets}
+        EXPORT cplxTargets
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        INCLUDES DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
+    install(DIRECTORY include/cplx
+        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}
+    )
+    install(EXPORT cplxTargets
+        FILE cplxTargets.cmake
+        NAMESPACE cplx::
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cplx
+    )
+    configure_package_config_file(
+        cmake/cplxConfig.cmake.in
+        "${CMAKE_CURRENT_BINARY_DIR}/cplxConfig.cmake"
+        INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cplx
+    )
+    write_basic_package_version_file(
+        "${CMAKE_CURRENT_BINARY_DIR}/cplxConfigVersion.cmake"
+        VERSION ${PROJECT_VERSION}
+        COMPATIBILITY SameMajorVersion
+    )
+    install(FILES
+        "${CMAKE_CURRENT_BINARY_DIR}/cplxConfig.cmake"
+        "${CMAKE_CURRENT_BINARY_DIR}/cplxConfigVersion.cmake"
+        DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/cplx
+    )
 endif()

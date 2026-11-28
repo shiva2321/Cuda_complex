@@ -5,32 +5,14 @@ on:
   pull_request:
 
 jobs:
-  multiarch-cuda-compile:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Configure and compile across sm_75..sm_120 (if CUDA present)
-        run: |
-          if command -v nvcc >/dev/null 2>&1; then
-            cmake -B build-multiarch -G Ninja \
-              -DCMAKE_BUILD_TYPE=Release \
-              -DCMAKE_CXX_STANDARD=20 \
-              -DCMAKE_CUDA_STANDARD=20 \
-              -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;100;120" \
-              -DCPLX_ARCHS="75;80;86;89;90;100;120"
-            cmake --build build-multiarch -j
-          else
-            echo "nvcc not installed on runner; skipping CUDA compile"
-          fi
-
-  host-cxx20:
+  host-cxx20-linux:
     strategy:
       matrix:
         compiler: [g++, clang++]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Build and run pure host C++20 suite
+      - name: Build and run pure host C++20 suite (-Wall -Wextra -Werror)
         run: |
           ${{ matrix.compiler }} -std=c++20 -O2 -Wall -Wextra -Werror \
             -Iinclude -Itests/third_party/doctest \
@@ -44,3 +26,53 @@ jobs:
             exit 1
           fi
           grep -q "is not supported" fm.err
+
+  host-cxx20-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Setup MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+      - name: Build and run pure host C++20 suite (/W4 /WX) + /fp:fast guard
+        shell: cmd
+        run: |
+          cl /std:c++20 /O2 /EHsc /W4 /WX /Zc:__cplusplus /Zc:preprocessor /Iinclude /Itests\third_party\doctest tests\unit\test_host.cpp /Fe:test_host.exe
+          test_host.exe
+          cl /std:c++20 /fp:fast /Iinclude /c tests\unit\host_fastmath\fail_fastmath.cpp >fm.out 2>&1 && exit /b 1 || findstr /C:"is not supported" fm.out
+
+  python-cpu-and-docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install CPU-only cplx_torch and pytest
+        env:
+          CPLX_CPU_ONLY: "1"
+        run: |
+          python -m pip install --upgrade pip pytest torch --extra-index-url https://download.pytorch.org/whl/cpu
+          python -m pip install --no-build-isolation --no-deps -e .
+      - name: Run docs/CI tests and CPU fallback verification
+        run: |
+          pytest harness/tests/test_docs.py scripts/test_ci.py scripts/test_compare_bench.py -v
+          pytest tests/python/test_reliability.py -k "cpu_fallback or gpu_info" -v
+
+  multiarch-cuda-compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure, compile, and install portable CUDA package (if CUDA present)
+        run: |
+          if command -v nvcc >/dev/null 2>&1; then
+            cmake -B build-portable -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_CXX_STANDARD=20 \
+              -DCMAKE_CUDA_STANDARD=20 \
+              -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;100;120" \
+              -DCPLX_ARCHS="75;80;86;89;90;100;120"
+            cmake --build build-portable -j
+            cmake --install build-portable --prefix /tmp/cplx-install
+          else
+            echo "nvcc not installed on runner; skipping CUDA compile"
+          fi

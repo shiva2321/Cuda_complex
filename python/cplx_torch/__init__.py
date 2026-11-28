@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 
+from . import cupy_api as cupy_api
 from ._loader import is_native_available, load_native
 
-__all__ = ["is_native_available", "load_native"]
+__all__ = ["is_native_available", "load_native", "cupy_api"]
 
 if importlib.util.find_spec("torch") is not None:
     from . import audio as audio
@@ -16,16 +17,22 @@ if importlib.util.find_spec("torch") is not None:
     from . import geometry as geometry
     from . import gnn as gnn
     from . import init as init
+    from . import linalg as linalg
     from . import losses as losses
     from . import mri as mri
     from . import nn as nn
     from . import optim as optim
+    from . import quant as quant
     from . import quantum as quantum
     from . import radar as radar
     from . import spectral as spectral
     from . import vsa as vsa
     from . import wave as wave
+    from ._custom_ops import register_custom_ops
     from .device import gpu_info, supports_bf16_tensor_cores, supports_wmma_flash_attention
+    from .linalg import hermitian_eigh, unitary_polar_project
+    from .mri import KbNufft2d, KbNufft2dAdjoint, KbNufft3d, KbNufft3dAdjoint
+    from .quant import ComplexPolarQuantLinear, polar_dequantize, polar_quantize
     from .functional import (
         cardioid,
         cayley_unitary,
@@ -90,14 +97,37 @@ if importlib.util.find_spec("torch") is not None:
         ComplexZReLU,
     )
     from .optim import ComplexAdamW
-    from .spectral import ComplexAttention, ComplexSpectralConv1d, ComplexSpectralConv2d, complex_attention
+    from .spectral import (
+        ComplexAttention,
+        ComplexSpectralConv1d,
+        ComplexSpectralConv2d,
+        ComplexSpectralFilter1d,
+        complex_attention,
+        spectral_filter_1d,
+    )
     from .wave import AngularSpectrumLayer, angular_spectrum_propagate, cis, helmholtz_greens_3d
+
+    register_custom_ops()
 
     __all__ += [
         "device",
         "gpu_info",
         "supports_bf16_tensor_cores",
         "supports_wmma_flash_attention",
+        "register_custom_ops",
+        "linalg",
+        "quant",
+        "hermitian_eigh",
+        "unitary_polar_project",
+        "polar_quantize",
+        "polar_dequantize",
+        "ComplexPolarQuantLinear",
+        "KbNufft2d",
+        "KbNufft2dAdjoint",
+        "KbNufft3d",
+        "KbNufft3dAdjoint",
+        "spectral_filter_1d",
+        "ComplexSpectralFilter1d",
         "functional",
         "nn",
         "init",

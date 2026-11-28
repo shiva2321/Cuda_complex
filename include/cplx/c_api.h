@@ -33,6 +33,7 @@ typedef enum cplx_dtype_t {
     CPLX_DTYPE_CFLOAT = 6,
     CPLX_DTYPE_CDOUBLE = 7,
     CPLX_DTYPE_I32 = 8,
+    CPLX_DTYPE_U8 = 9,
 } cplx_dtype_t;
 
 typedef struct cplx_tensor_desc_t {
@@ -213,6 +214,37 @@ CPLX_API int32_t cplx_attn_abs_fwd(
     const cplx_tensor_desc_t* out, /* [B, H, S, D] complex */
     float scale,
     int32_t causal,
+    void* stream);
+
+/* Fused Complex Modulus Flash-Attention forward with optional LSE [B, H, S] f32.
+ * flags bitmask:
+ *   bit 0 (1): causal
+ *   bit 1 (2): WMMA TF32 (16x16x8, sm_80+)
+ *   bit 2 (4): WMMA FP16 (16x16x16, sm_75+)
+ *   bit 3 (8): WMMA BF16 (16x16x16, sm_80+) */
+CPLX_API int32_t cplx_attn_abs_fwd_lse(
+    const cplx_tensor_desc_t* q,       /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* k,       /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* v,       /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* out,     /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* out_lse, /* nullable: [B, H, S] f32 */
+    float scale,
+    int32_t flags,
+    void* stream);
+
+/* Tiled O(1)-VRAM WMMA Flash Modulus Attention backward (dQ, dK, dV). */
+CPLX_API int32_t cplx_attn_abs_bwd(
+    const cplx_tensor_desc_t* q,        /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* k,        /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* v,        /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* out,      /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* lse,      /* [B, H, S] f32 */
+    const cplx_tensor_desc_t* grad_out, /* [B, H, S, D] complex */
+    const cplx_tensor_desc_t* grad_q,   /* nullable: [B, H, S, D] complex */
+    const cplx_tensor_desc_t* grad_k,   /* nullable: [B, H, S, D] complex */
+    const cplx_tensor_desc_t* grad_v,   /* nullable: [B, H, S, D] complex */
+    float scale,
+    int32_t flags,
     void* stream);
 
 /* Wave & Wavenumber k-space propagation */
@@ -620,6 +652,58 @@ CPLX_API int32_t cplx_deep_filter_2d_bwd(
     int32_t k_time,
     int32_t k_freq,
     int32_t center_t,
+    void* stream);
+
+/* 3D MRI / Cryo-EM Kaiser-Bessel NUFFT (Interpolation & Adjoint Spreading) */
+CPLX_API int32_t cplx_nufft3d_interp(
+    const cplx_tensor_desc_t* grid,     /* [B, Dg, Hg, Wg] complex */
+    const cplx_tensor_desc_t* traj_zyx, /* [M, 3] f32 in oversampled grid units */
+    const cplx_tensor_desc_t* out_vals, /* [B, M] complex */
+    int32_t J,
+    float beta,
+    void* stream);
+
+CPLX_API int32_t cplx_nufft3d_spread(
+    const cplx_tensor_desc_t* vals,     /* [B, M] complex */
+    const cplx_tensor_desc_t* traj_zyx, /* [M, 3] f32 */
+    const cplx_tensor_desc_t* out_grid, /* [B, Dg, Hg, Wg] complex (zeroed internally) */
+    int32_t J,
+    float beta,
+    void* stream);
+
+/* Batched Small-Matrix Hermitian Eigendecomposition: A = V diag(w) V^H (1 <= N <= 16) */
+CPLX_API int32_t cplx_hermitian_eigh(
+    const cplx_tensor_desc_t* A,         /* [B, N, N] Hermitian complex */
+    const cplx_tensor_desc_t* out_evals, /* [B, N] f32/f64 real (ascending) */
+    const cplx_tensor_desc_t* out_evecs, /* [B, N, N] complex unitary columns */
+    int32_t max_sweeps,
+    void* stream);
+
+/* Polar / Phase-Amplitude Complex Quantization & Dequantization */
+/* mode: 0 = 8-bit polar (4b mag + 4b phase -> [..., N] u8),
+ *       1 = 16-bit polar (8b mag + 8b phase -> [..., N, 2] u8),
+ *       2 = 8-bit phase-only unit-circle ([..., N] u8, scale unused/ones) */
+CPLX_API int32_t cplx_polar_quantize(
+    const cplx_tensor_desc_t* z,          /* [..., G * group_size] complex */
+    const cplx_tensor_desc_t* out_codes,  /* u8: [..., N] (mode 0/2) or [..., N, 2] (mode 1) */
+    const cplx_tensor_desc_t* out_scales, /* f32: [..., G] */
+    int32_t group_size,
+    int32_t mode,
+    void* stream);
+
+CPLX_API int32_t cplx_polar_dequantize(
+    const cplx_tensor_desc_t* codes,  /* u8 */
+    const cplx_tensor_desc_t* scales, /* f32: [..., G] */
+    const cplx_tensor_desc_t* out_z,  /* [..., G * group_size] complex */
+    int32_t group_size,
+    int32_t mode,
+    void* stream);
+
+/* Fused Shared-Memory Radix-2 1D Spectral Filter: ifft(fft(x) * h_ft), L in {32,64,128,256,512,1024} */
+CPLX_API int32_t cplx_spectral_filter_1d_fused(
+    const cplx_tensor_desc_t* x,     /* [B, C, L] complex */
+    const cplx_tensor_desc_t* h_ft,  /* [1, L] or [C, L] or [B, C, L] complex */
+    const cplx_tensor_desc_t* out_y, /* [B, C, L] complex */
     void* stream);
 
 #ifdef __cplusplus

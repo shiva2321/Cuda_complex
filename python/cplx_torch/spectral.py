@@ -247,31 +247,62 @@ class ComplexSpectralConv1d(nn.Module):
 
 class _ComplexAttnAbsFn(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float, causal: bool, use_wmma: bool) -> torch.Tensor:
+    def forward(ctx: Any, q: torch.Tensor, k: torch.Tensor, v: torch.Tensor, scale: float, causal: bool, wmma_bits: int) -> torch.Tensor:
         qc = _ensure_complex_contiguous(q, "q")
         kc = _ensure_complex_contiguous(k, "k")
         vc = _ensure_complex_contiguous(v, "v")
         out = torch.empty_like(qc)
+        need_grad = any(ctx.needs_input_grad[:3])
+        lse = torch.empty(qc.shape[0], qc.shape[1], qc.shape[2], dtype=torch.float32, device=qc.device) if need_grad else None
         sp, ds = _current_stream_info(qc.device)
-        flags = (1 if causal else 0) | (2 if use_wmma else 0)
-        load_native().attn_abs_fwd(_cap(qc, ds), _cap(kc, ds), _cap(vc, ds), _cap(out, ds), float(scale), flags, sp)
-        if any(ctx.needs_input_grad):
-            ctx.save_for_backward(qc, kc, vc)
+        flags = (1 if causal else 0) | int(wmma_bits)
+        load_native().attn_abs_fwd_lse(
+            _cap(qc, ds), _cap(kc, ds), _cap(vc, ds), _cap(out, ds),
+            _cap(lse, ds) if lse is not None else None,
+            float(scale), flags, sp,
+        )
+        if need_grad:
+            ctx.save_for_backward(qc, kc, vc, out, lse)
         ctx.scale = float(scale)
         ctx.causal = bool(causal)
+        ctx.flags = flags
         return out
 
     @staticmethod
     def backward(ctx: Any, grad_out: torch.Tensor) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None, None, None, None]:
-        qc, kc, vc = ctx.saved_tensors
+        qc, kc, vc, out, lse = ctx.saved_tensors
+        goc = _ensure_complex_contiguous(grad_out, "grad_out")
         B, H, S, D = qc.shape
-        gq = torch.zeros_like(qc) if ctx.needs_input_grad[0] else None
-        gk = torch.zeros_like(kc) if ctx.needs_input_grad[1] else None
-        gv = torch.zeros_like(vc) if ctx.needs_input_grad[2] else None
+        gq = torch.empty_like(qc) if ctx.needs_input_grad[0] else None
+        gk = torch.empty_like(kc) if ctx.needs_input_grad[1] else None
+        gv = torch.empty_like(vc) if ctx.needs_input_grad[2] else None
 
-        # Chunked exact recompute avoids allocating [B, H, S, S] globally for large S
+        # Use O(1)-VRAM tiled WMMA FlashAttention-2 backward when WMMA mode is requested and eligible
+        use_wmma_bwd = (
+            (ctx.flags & (2 | 4 | 8)) != 0
+            and qc.dtype != torch.cdouble
+            and (D % 16 == 0)
+            and 16 <= D <= 128
+        )
+        if use_wmma_bwd:
+            sp, ds = _current_stream_info(qc.device)
+            load_native().attn_abs_bwd(
+                _cap(qc, ds), _cap(kc, ds), _cap(vc, ds), _cap(out, ds), _cap(lse, ds), _cap(goc, ds),
+                _cap(gq, ds) if gq is not None else None,
+                _cap(gk, ds) if gk is not None else None,
+                _cap(gv, ds) if gv is not None else None,
+                ctx.scale, ctx.flags, sp,
+            )
+            return gq, gk, gv, None, None, None
+
+        # Chunked exact recompute fallback for abs_simt, cdouble, or non-multiple D
+        if gq is not None:
+            gq.zero_()
+        if gk is not None:
+            gk.zero_()
+        if gv is not None:
+            gv.zero_()
         chunk = min(S, 128)
-        k_t_conj = kc.detach().transpose(-2, -1).conj()
         for q0 in range(0, S, chunk):
             q1 = min(q0 + chunk, S)
             with torch.enable_grad():
@@ -285,7 +316,7 @@ class _ComplexAttnAbsFn(torch.autograd.Function):
                     scores = scores.masked_fill(k_idx > q_idx, float("-inf"))
                 probs = F.softmax(scores, dim=-1).to(vc.dtype)
                 oi = torch.matmul(probs, vt_req)
-                loss = (oi * grad_out[:, :, q0:q1, :].conj()).real.sum()
+                loss = (oi * goc[:, :, q0:q1, :].conj()).real.sum()
                 grads = torch.autograd.grad(
                     loss,
                     [t for t, need in zip((qi, kt_req, vt_req), ctx.needs_input_grad[:3]) if need],
@@ -311,9 +342,12 @@ def complex_attention(
     """Complex Scaled Dot-Product Attention ([B, H, S, D]).
 
     score_mode:
-      - 'real': softmax(Re(Q K^H) * scale) @ V, zero-copy packed through Flash SDPA
-      - 'abs':  softmax(|Q K^H| * scale) @ V via chunked Hermitian scores + real-packed P @ V
-      - 'abs_simt': O(1)-workspace tiled CUDA shared-memory Flash modulus kernel
+      - 'real':           softmax(Re(Q K^H) * scale) @ V, zero-copy packed through Flash SDPA
+      - 'abs':            softmax(|Q K^H| * scale) @ V via chunked Hermitian scores + real-packed P @ V
+      - 'abs_flash':      O(1)-VRAM TF32 WMMA Flash Modulus Attention fwd + tiled WMMA bwd (sm_80+)
+      - 'abs_flash_fp16': O(1)-VRAM FP16 16x16x16 WMMA Flash Modulus Attention fwd + bwd (sm_75+)
+      - 'abs_flash_bf16': O(1)-VRAM BF16 16x16x16 WMMA Flash Modulus Attention fwd + bwd (sm_80+)
+      - 'abs_simt':       O(1)-VRAM exact FP32 SIMT tiled CUDA kernel
     """
     D = q.shape[-1]
     sc = (1.0 / math.sqrt(D)) if scale is None else float(scale)
@@ -349,11 +383,20 @@ def complex_attention(
             out2_i = torch.matmul(probs_i, v2)
             out_chunks.append(torch.view_as_complex(out2_i.reshape(*q.shape[:-2], q1 - q0, D, 2).contiguous()))
         return torch.cat(out_chunks, dim=-2)
-    if score_mode in ("abs_flash", "abs_simt"):
+    if score_mode in ("abs_flash", "abs_flash_fp16", "abs_flash_bf16", "abs_simt"):
         if not use_cuda_native(q):
             return complex_attention(q, k, v, score_mode="abs", causal=causal, scale=sc)
-        return _ComplexAttnAbsFn.apply(q, k, v, sc, causal, score_mode == "abs_flash")
-    raise ValueError(f"Unknown score_mode={score_mode!r}; expected 'real', 'abs', 'abs_flash', or 'abs_simt'")
+        wmma_bits = {
+            "abs_simt": 0,
+            "abs_flash": 2,
+            "abs_flash_fp16": 4,
+            "abs_flash_bf16": 8,
+        }[score_mode]
+        return _ComplexAttnAbsFn.apply(q, k, v, sc, causal, wmma_bits)
+    raise ValueError(
+        f"Unknown score_mode={score_mode!r}; expected 'real', 'abs', 'abs_flash', "
+        f"'abs_flash_fp16', 'abs_flash_bf16', or 'abs_simt'"
+    )
 
 
 class ComplexAttention(nn.Module):
@@ -379,3 +422,44 @@ class ComplexAttention(nn.Module):
         v = self.v_proj(x).view(B, S, self.num_heads, self.head_dim).transpose(1, 2).contiguous()
         ctx = complex_attention(q, k, v, score_mode=self.score_mode, causal=causal)
         return self.o_proj(ctx.transpose(1, 2).reshape(B, S, self.d_model))
+
+
+def spectral_filter_1d(x: torch.Tensor, h_ft: torch.Tensor) -> torch.Tensor:
+    """Fused 1D circular spectral convolution ``IFFT(FFT(x) * h_ft)`` along the last axis.
+
+    For CUDA ``[B, C, L]`` inputs with ``L in {32, 64, 128, 256, 512, 1024}``, executes a
+    single-pass shared-memory Radix-2 FFT -> pointwise complex multiply -> IFFT kernel
+    with zero intermediate global-memory round-trips and full autograd support.
+    Falls back to ``torch.fft.ifft(torch.fft.fft(x, dim=-1) * h_ft, dim=-1)`` for other
+    lengths or CPU tensors.
+    """
+    from ._custom_ops import register_custom_ops
+
+    register_custom_ops()
+    if hasattr(torch.ops, "cplx_torch") and hasattr(torch.ops.cplx_torch, "spectral_filter_1d"):
+        if x.ndim == 3:
+            return torch.ops.cplx_torch.spectral_filter_1d(x, h_ft)
+        if x.ndim == 2 and h_ft.ndim <= 2:
+            return torch.ops.cplx_torch.spectral_filter_1d(x.unsqueeze(0), h_ft).squeeze(0)
+    return torch.fft.ifft(torch.fft.fft(x, dim=-1) * h_ft.to(device=x.device, dtype=x.dtype), dim=-1)
+
+
+class ComplexSpectralFilter1d(nn.Module):
+    """Learnable per-channel 1D complex spectral filter ``y = IFFT(FFT(x) * H)``.
+
+    Uses the fused shared-memory Radix-2 kernel on CUDA for ``L in {32..1024}``.
+    """
+
+    def __init__(self, channels: int, length: int) -> None:
+        super().__init__()
+        self.channels = int(channels)
+        self.length = int(length)
+        self.weight = nn.Parameter(
+            torch.complex(
+                torch.ones(self.channels, self.length, dtype=torch.float32),
+                torch.zeros(self.channels, self.length, dtype=torch.float32),
+            )
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return spectral_filter_1d(x, self.weight)

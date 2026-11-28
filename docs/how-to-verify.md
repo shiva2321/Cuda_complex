@@ -34,18 +34,28 @@ To verify `<cplx/linalg.hpp>` strictly (requiring `cublas` + `cufft` shared libr
 cmd /c "set PATH=E:\Cuda_Complex\.venv_bench\Lib\site-packages\torch\lib;C:\Windows\System32 && set CPLX_REQUIRE_LINALG=1 && E:\Cuda_Complex\build\cuda13.5-win\tests\test_linalg.exe"
 ```
 
-## 3. Python `pip install` & `cplx_torch` Tests (`34` Tests)
+## 3. Python `pip install`, `cplx_torch` Tests (`87` Tests), CMake `find_package`, & Examples
 
-Install the package (builds portable multi-arch `cplx_ops` + Limited-ABI `_cplx_dlpack`) and run all `34` Python tests without setting `PYTHONPATH` (`1` expected PyTorch `ComplexHalf` `UserWarning`):
+Install the package (builds portable multi-arch `cplx_ops` + Limited-ABI `_cplx_dlpack`) and run all `87` Python tests (including `torch.library.opcheck` on CPU & CUDA, FP16/BF16 WMMA `abs_flash` fwd+bwd, 3D NUFFT, `hermitian_eigh`, polar quantization, fused SMEM 1D spectral filter, and `cupy_api`) without setting `PYTHONPATH` (`1` expected PyTorch `ComplexHalf` `UserWarning`):
 
 ```powershell
 .\.venv_bench\Scripts\pip.exe install --no-build-isolation --no-deps -e .
 .\.venv_bench\Scripts\pytest.exe tests\python -v
 ```
 
-Linux portable native build verification:
+Run the 4 end-to-end GPU examples and regenerate SVG benchmark charts:
+```powershell
+.\.venv_bench\Scripts\python.exe examples\01_mri_kspace_recon.py
+.\.venv_bench\Scripts\python.exe examples\02_complex_transformer_lru.py
+.\.venv_bench\Scripts\python.exe examples\03_speech_deep_filter.py
+.\.venv_bench\Scripts\python.exe examples\04_magnet_directed_gnn.py
+.\.venv_bench\Scripts\python.exe scripts\gen_charts.py
+```
+
+Linux portable native build & CMake `find_package(cplx CONFIG REQUIRED)` verification:
 ```bash
 /home/asta/.venvs/cplx-cuda13.5/bin/python scripts/build_python.py --archs portable
+bash scripts/verify_cmake_install.sh
 ```
 
 ## 4. Benchmarks (Python Domain / Competitor Suites + C++ Scalar `bench_ops`)

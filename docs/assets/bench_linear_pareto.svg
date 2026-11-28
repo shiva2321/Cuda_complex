@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 400" width="920" height="400" role="img" aria-label="ComplexLinear (2048 x 2048): Latency vs Relative L2 Error Pareto Frontier">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="barTeal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="barAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="barRose" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e11d48"/>
+      <stop offset="100%" stop-color="#fb7185"/>
+    </linearGradient>
+    <style>
+      .title { font: 700 18px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #f8fafc; }
+      .sub { font: 400 12px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94a3b8; }
+      .lbl { font: 600 12.5px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #e2e8f0; }
+      .note { font: 400 11px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94a3b8; }
+      .val { font: 700 12.5px 'JetBrains Mono', Consolas, monospace; fill: #f8fafc; }
+      .axis { font: 500 11px 'JetBrains Mono', Consolas, monospace; fill: #94a3b8; }
+    </style>
+  </defs>
+  <rect width="920" height="400" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="26" y="34" class="title">ComplexLinear (2048 x 2048): Latency vs Relative L2 Error Pareto Frontier</text>
+  <text x="26" y="54" class="sub">NVIDIA GeForce RTX 3060 | PyTorch 2.15.0+cu132 | Lower-left is better (faster &amp; more accurate)</text>
+  <rect x="96" y="82" width="764" height="245" rx="6" fill="#0f172a" stroke="#1e293b"/>
+  <line x1="96.0" y1="82" x2="96.0" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="96.0" y="345" text-anchor="middle" class="axis">2 ms</text>
+  <line x1="180.9" y1="82" x2="180.9" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="180.9" y="345" text-anchor="middle" class="axis">3 ms</text>
+  <line x1="265.8" y1="82" x2="265.8" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="265.8" y="345" text-anchor="middle" class="axis">4 ms</text>
+  <line x1="350.7" y1="82" x2="350.7" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="350.7" y="345" text-anchor="middle" class="axis">5 ms</text>
+  <line x1="435.6" y1="82" x2="435.6" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="435.6" y="345" text-anchor="middle" class="axis">6 ms</text>
+  <line x1="520.4" y1="82" x2="520.4" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="520.4" y="345" text-anchor="middle" class="axis">7 ms</text>
+  <line x1="605.3" y1="82" x2="605.3" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="605.3" y="345" text-anchor="middle" class="axis">8 ms</text>
+  <line x1="690.2" y1="82" x2="690.2" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="690.2" y="345" text-anchor="middle" class="axis">9 ms</text>
+  <line x1="775.1" y1="82" x2="775.1" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="775.1" y="345" text-anchor="middle" class="axis">10 ms</text>
+  <line x1="860.0" y1="82" x2="860.0" y2="327" stroke="#1e293b" stroke-width="1"/>
+  <text x="860.0" y="345" text-anchor="middle" class="axis">11 ms</text>
+  <line x1="96" y1="327.0" x2="860" y2="327.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="86" y="331.0" text-anchor="end" class="axis">exact (<=1e-7)</text>
+  <line x1="96" y1="278.0" x2="860" y2="278.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="86" y="282.0" text-anchor="end" class="axis">1e-6</text>
+  <line x1="96" y1="229.0" x2="860" y2="229.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="86" y="233.0" text-anchor="end" class="axis">1e-5</text>
+  <line x1="96" y1="180.0" x2="860" y2="180.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="86" y="184.0" text-anchor="end" class="axis">1e-4</text>
+  <line x1="96" y1="131.0" x2="860" y2="131.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="86" y="135.0" text-anchor="end" class="axis">1e-3</text>
+  <line x1="96" y1="82.0" x2="860" y2="82.0" stroke="#1e293b" stroke-width="1"/>
+  <text x="86" y="86.0" text-anchor="end" class="axis">1e-2</text>
+  <polyline points="164.7,145.2 373.8,149.4 625.6,271.1 764.2,327.0" fill="none" stroke="#38bdf8" stroke-width="2" stroke-dasharray="6 4" opacity="0.75"/>
+  <circle cx="755.4" cy="327.0" r="6.5" fill="#94a3b8" stroke="#0b1220" stroke-width="2"/>
+  <text x="747.4" y="315.0" text-anchor="end" class="lbl" fill="#94a3b8">PyTorch IEEE FP32 (9.77 ms)</text>
+  <circle cx="764.2" cy="327.0" r="6.5" fill="#38bdf8" stroke="#0b1220" stroke-width="2"/>
+  <text x="756.2" y="345.0" text-anchor="end" class="lbl" fill="#38bdf8">cplx native (9.87 ms)</text>
+  <circle cx="625.6" cy="271.1" r="6.5" fill="#22d3ee" stroke="#0b1220" stroke-width="2"/>
+  <text x="617.6" y="259.1" text-anchor="end" class="lbl" fill="#22d3ee">cplx 3m_f32 (1.19x) (8.24 ms)</text>
+  <circle cx="414.3" cy="327.0" r="6.5" fill="#a78bfa" stroke="#0b1220" stroke-width="2"/>
+  <text x="424.3" y="317.0" text-anchor="start" class="lbl" fill="#a78bfa">PyTorch TF32 (5.75 ms)</text>
+  <circle cx="373.8" cy="149.4" r="6.5" fill="#34d399" stroke="#0b1220" stroke-width="2"/>
+  <text x="383.8" y="165.4" text-anchor="start" class="lbl" fill="#34d399">cplx 3m_tf32 (1.85x) (5.27 ms)</text>
+  <circle cx="164.7" cy="145.2" r="6.5" fill="#10b981" stroke="#0b1220" stroke-width="2"/>
+  <text x="174.7" y="135.2" text-anchor="start" class="lbl" fill="#10b981">cplx 3m_fp16 (3.48x) (2.81 ms)</text>
+  <circle cx="232.2" cy="108.2" r="6.5" fill="#fbbf24" stroke="#0b1220" stroke-width="2"/>
+  <text x="242.2" y="100.2" text-anchor="start" class="lbl" fill="#fbbf24">cplx bf16_4m (2.71x) (3.60 ms)</text>
+  <circle cx="177.1" cy="101.0" r="6.5" fill="#f59e0b" stroke="#0b1220" stroke-width="2"/>
+  <text x="187.1" y="117.0" text-anchor="start" class="lbl" fill="#f59e0b">cplx 3m_bf16 (3.30x) (2.96 ms)</text>
+  <text x="478.0" y="367" text-anchor="middle" class="sub">Forward Wall-Clock Latency (ms) — lower is faster</text>
+  <text x="26" y="388" class="note">Source: reports/bench/competitor_comparison.json (linear_2048x2048_fwd). 3m_fp16 achieves 3.48x speedup with 8x lower error than 3m_bf16.</text>
+</svg>

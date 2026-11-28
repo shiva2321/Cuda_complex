@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 584" width="920" height="584" role="img" aria-label="cplx_torch Speedups Across CVNN &amp; Domain Kernels (Log Scale)">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="barTeal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="barAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="barRose" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e11d48"/>
+      <stop offset="100%" stop-color="#fb7185"/>
+    </linearGradient>
+    <style>
+      .title { font: 700 18px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #f8fafc; }
+      .sub { font: 400 12px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94a3b8; }
+      .lbl { font: 600 12.5px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #e2e8f0; }
+      .note { font: 400 11px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94a3b8; }
+      .val { font: 700 12.5px 'JetBrains Mono', Consolas, monospace; fill: #f8fafc; }
+      .axis { font: 500 11px 'JetBrains Mono', Consolas, monospace; fill: #94a3b8; }
+    </style>
+  </defs>
+  <rect width="920" height="584" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="26" y="34" class="title">cplx_torch Speedups Across CVNN &amp; Domain Kernels (Log Scale)</text>
+  <text x="26" y="54" class="sub">Measured on NVIDIA GeForce RTX 3060 (sm_86) | PyTorch 2.15.0+cu132 | mean over n=20 reps</text>
+  <line x1="378.0" y1="70" x2="378.0" y2="522" stroke="#475569" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="378.0" y="540" text-anchor="middle" class="axis">1x</text>
+  <line x1="446.0" y1="70" x2="446.0" y2="522" stroke="#1e293b" stroke-width="1"/>
+  <text x="446.0" y="540" text-anchor="middle" class="axis">2x</text>
+  <line x1="535.9" y1="70" x2="535.9" y2="522" stroke="#1e293b" stroke-width="1"/>
+  <text x="535.9" y="540" text-anchor="middle" class="axis">5x</text>
+  <line x1="603.9" y1="70" x2="603.9" y2="522" stroke="#1e293b" stroke-width="1"/>
+  <text x="603.9" y="540" text-anchor="middle" class="axis">10x</text>
+  <line x1="671.9" y1="70" x2="671.9" y2="522" stroke="#1e293b" stroke-width="1"/>
+  <text x="671.9" y="540" text-anchor="middle" class="axis">20x</text>
+  <line x1="761.7" y1="70" x2="761.7" y2="522" stroke="#1e293b" stroke-width="1"/>
+  <text x="761.7" y="540" text-anchor="middle" class="axis">50x</text>
+  <rect x="18" y="76" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
+  <text x="26" y="92" class="lbl">RF Memory Polynomial (5x4)</text>
+  <text x="26" y="104" class="note">0.11 ms vs eager 5.86 ms</text>
+  <rect x="310" y="83" width="456.3" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="774.3" y="96" class="val">52.38x</text>
+  <text x="26" y="126" class="lbl">Complex Diag Scan (32x512x256)</text>
+  <text x="26" y="138" class="note">0.34 ms vs eager loop 16.48 ms</text>
+  <rect x="310" y="117" width="448.0" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="766.0" y="130" class="val">48.14x</text>
+  <rect x="18" y="144" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
+  <text x="26" y="160" class="lbl">SAR Backprojection (256^2, 512p)</text>
+  <text x="26" y="172" class="note">0.58 ms vs eager 16.51 ms</text>
+  <rect x="310" y="151" width="396.1" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="714.1" y="164" class="val">28.35x</text>
+  <text x="26" y="194" class="lbl">ComplexLRUBlock vs MambaBlock</text>
+  <text x="26" y="206" class="note">4.13 ms vs MambaBlock 86.72 ms</text>
+  <rect x="310" y="185" width="366.6" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="684.6" y="198" class="val">21.00x</text>
+  <rect x="18" y="212" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
+  <text x="26" y="228" class="lbl">ComplexLayerNorm (64x512x256)</text>
+  <text x="26" y="240" class="note">0.65 ms vs complextorch 7.21 ms</text>
+  <rect x="310" y="219" width="303.9" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="621.9" y="232" class="val">11.08x</text>
+  <text x="26" y="262" class="lbl">Quantum Pauli Exp (20 qubits)</text>
+  <text x="26" y="274" class="note">0.067 ms vs eager 0.588 ms</text>
+  <rect x="310" y="253" width="281.1" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="599.1" y="266" class="val">8.78x</text>
+  <rect x="18" y="280" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
+  <text x="26" y="296" class="lbl">ModReLU (8M cfloat fwd)</text>
+  <text x="26" y="308" class="note">0.43 ms vs PyTorch eager 2.94 ms</text>
+  <rect x="310" y="287" width="257.4" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="575.4" y="300" class="val">6.90x</text>
+  <text x="26" y="330" class="lbl">ComplexBatchNorm2d (16x64x128^2)</text>
+  <text x="26" y="342" class="note">2.69 ms vs complextorch 14.70 ms</text>
+  <rect x="310" y="321" width="234.5" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="552.5" y="334" class="val">5.46x</text>
+  <rect x="18" y="348" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
+  <text x="26" y="364" class="lbl">KbNufft2d Adjoint J=6 (256^2)</text>
+  <text x="26" y="376" class="note">4.18 ms vs torchkbnufft 21.50 ms</text>
+  <rect x="310" y="355" width="228.7" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="546.7" y="368" class="val">5.15x</text>
+  <text x="26" y="398" class="lbl">KbNufft2d Forward J=6 (256^2)</text>
+  <text x="26" y="410" class="note">2.49 ms vs torchkbnufft 11.56 ms</text>
+  <rect x="310" y="389" width="218.4" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="536.4" y="402" class="val">4.64x</text>
+  <rect x="18" y="416" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
+  <text x="26" y="432" class="lbl">FHRR Cosine Sim (bf16 vs torchhd)</text>
+  <text x="26" y="444" class="note">4.82 ms vs torchhd 19.36 ms</text>
+  <rect x="310" y="423" width="204.3" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="522.3" y="436" class="val">4.01x</text>
+  <text x="26" y="466" class="lbl">ComplexLinear 3m_fp16 (2048^2)</text>
+  <text x="26" y="478" class="note">2.81 ms vs PyTorch FP32 9.77 ms</text>
+  <rect x="310" y="457" width="190.2" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="508.2" y="470" class="val">3.48x</text>
+  <rect x="18" y="484" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
+  <text x="26" y="500" class="lbl">ComplexAttention real (4x8x2048x64)</text>
+  <text x="26" y="512" class="note">19.41 ms vs complextorch 41.03 ms</text>
+  <rect x="310" y="491" width="141.4" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="459.4" y="504" class="val">2.11x</text>
+  <text x="26" y="570" class="note">Source: reports/bench/competitor_comparison.json &amp; ai_and_domains_speedups.json (auto-generated by scripts/gen_charts.py; see docs/benchmarks.md for ties/slowdowns).</text>
+</svg>

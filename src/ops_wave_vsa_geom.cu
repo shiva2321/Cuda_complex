@@ -131,6 +131,7 @@ __global__ void complex_attn_abs_fwd_kernel(const Z* __restrict__ q,
                                             const Z* __restrict__ k,
                                             const Z* __restrict__ v,
                                             Z* __restrict__ out,
+                                            float* __restrict__ out_lse,
                                             int64_t S,
                                             int32_t D,
                                             float scale,
@@ -286,6 +287,9 @@ __global__ void complex_attn_abs_fwd_kernel(const Z* __restrict__ q,
     #pragma unroll
     for (int qw = 0; qw < kQw; ++qw) {
         if (!q_valid[qw]) continue;
+        if (out_lse != nullptr && lane == 0) {
+            out_lse[bh * S + q_base + qw] = (l_sum[qw] > 0.0f) ? (m_max[qw] + logf(l_sum[qw])) : -1e38f;
+        }
         const float inv_l = (lane == 0) ? ((l_sum[qw] > 0.0f) ? (1.0f / l_sum[qw]) : 0.0f) : 0.0f;
         const float inv_norm = __shfl_sync(0xffffffffu, inv_l, 0);
         Z* out_row = out + base_bh + (q_base + qw) * D;
@@ -300,233 +304,665 @@ __global__ void complex_attn_abs_fwd_kernel(const Z* __restrict__ q,
     }
 }
 
-// Tensor-Core TF32 Flash Modulus Attention (Bq=32, Bc=32, 4 warps = 128 threads, O(1) VRAM).
-// Uses standard nvcuda::wmma 16x16x8 TF32 on sm_80+ for both Q K^H and P @ V.
-template <typename Z, int kD>
+// WMMA element/shape traits:
+// kMode 0 = TF32 (16x16x8, sm_80+), kMode 1 = FP16 (16x16x16, sm_75+), kMode 2 = BF16 (16x16x16, sm_80+)
+template <int kMode>
+struct WmmaTraits;
+
+template <>
+struct WmmaTraits<0> {
+    using StorageT = float;
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
+    using FragT = nvcuda::wmma::precision::tf32;
+#else
+    using FragT = __half;
+#endif
+    static constexpr int kKStep = 8;
+    static constexpr int kPad = 4;
+    static constexpr int kSld = 36;
+    __device__ __forceinline__ static float to_elem(float x) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
+        return nvcuda::wmma::__float_to_tf32(x);
+#else
+        return x;
+#endif
+    }
+    __device__ __forceinline__ static float neg_elem(float x) { return -x; }
+};
+
+template <>
+struct WmmaTraits<1> {
+    using StorageT = __half;
+    using FragT = __half;
+    static constexpr int kKStep = 16;
+    static constexpr int kPad = 8;
+    static constexpr int kSld = 40;
+    __device__ __forceinline__ static __half to_elem(float x) { return __float2half_rn(x); }
+    __device__ __forceinline__ static __half neg_elem(__half x) { return __hneg(x); }
+};
+
+template <>
+struct WmmaTraits<2> {
+    using StorageT = __nv_bfloat16;
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
+    using FragT = __nv_bfloat16;
+#else
+    using FragT = __half;
+#endif
+    static constexpr int kKStep = 16;
+    static constexpr int kPad = 8;
+    static constexpr int kSld = 40;
+    __device__ __forceinline__ static __nv_bfloat16 to_elem(float x) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
+        return __float2bfloat16_rn(x);
+#else
+        return __nv_bfloat16{};
+#endif
+    }
+    __device__ __forceinline__ static __nv_bfloat16 neg_elem(__nv_bfloat16 x) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
+        return __hneg(x);
+#else
+        return x;
+#endif
+    }
+};
+
+// Tensor-Core Flash Modulus Attention Forward (Bq=32, Bc=32, 4 warps = 128 threads, O(1) VRAM).
+// Supports TF32 (kMode=0, sm_80+), FP16 (kMode=1, sm_75+), and BF16 (kMode=2, sm_80+) with optional LSE output.
+template <typename Z, int kMaxD, int kMode>
 __global__ void complex_attn_abs_wmma_fwd_kernel(const Z* __restrict__ q,
                                                  const Z* __restrict__ k,
                                                  const Z* __restrict__ v,
                                                  Z* __restrict__ out,
+                                                 float* __restrict__ out_lse,
                                                  int64_t S,
+                                                 int32_t D,
                                                  float scale,
                                                  int32_t causal) {
-#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 800)
-    using namespace nvcuda;
-    constexpr int kBq = 32;
-    constexpr int kBc = 32;
-    constexpr int kDpad = kD + 4;
-    constexpr int kSld = 36;
-    constexpr int kDtiles = kD / 16;          // 1..8
-    constexpr int kWarpDtiles = (kDtiles + 1) / 2;  // max 4
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 750)
+    if constexpr (kMode != 1 && __CUDA_ARCH__ < 800) {
+        return;
+    } else {
+        using namespace nvcuda;
+        using Tr = WmmaTraits<kMode>;
+        using Elem = typename Tr::StorageT;
+        using FragT = typename Tr::FragT;
+        constexpr int kBq = 32;
+        constexpr int kBc = 32;
+        constexpr int kSldE = Tr::kSld;
+        constexpr int kSldF = 36;
+        constexpr int kKStep = Tr::kKStep;
+        constexpr int kMaxWarpDtiles = (kMaxD / 16 + 1) / 2;
 
-    const int64_t bh = blockIdx.y;
-    const int64_t q_base = static_cast<int64_t>(blockIdx.x) * kBq;
-    const int warp = threadIdx.x >> 5;
-    const int lane = threadIdx.x & 31;
-    const int w_row = warp >> 1;  // 0..1 (16 query rows)
-    const int w_col = warp & 1;   // 0..1 (16 key cols / alternating D tiles)
+        const int Dpad = D + Tr::kPad;
+        const int Dtiles = D >> 4;
+        const int64_t bh = blockIdx.y;
+        const int64_t q_base = static_cast<int64_t>(blockIdx.x) * kBq;
+        const int warp = threadIdx.x >> 5;
+        const int lane = threadIdx.x & 31;
+        const int w_row = warp >> 1;
+        const int w_col = warp & 1;
 
-    extern __shared__ float smem[];
-    float* sq_r = smem;
-    float* sq_i = sq_r + kBq * kDpad;
-    float* skv_r = sq_i + kBq * kDpad;
-    float* skv_i = skv_r + kBc * kDpad;
-    float* s_re = skv_i + kBc * kDpad;       // [32][36] (S_re then P)
-    float* s_im = s_re + kBq * kSld;         // [32][36] (S_im then 4x 16x16 scratch)
-    float* row_m = s_im + kBq * kSld;        // [32]
-    float* row_l = row_m + kBq;              // [32]
-    float* row_alpha = row_l + kBq;          // [32]
+        extern __shared__ unsigned char smem_raw[];
+        float* s_re = reinterpret_cast<float*>(smem_raw);
+        float* s_im = s_re + kBq * kSldF;
+        float* row_m = s_im + kBq * kSldF;
+        float* row_l = row_m + kBq;
+        float* row_alpha = row_l + kBq;
+        Elem* sq_r = reinterpret_cast<Elem*>(row_alpha + kBq);
+        Elem* sq_i = sq_r + kBq * Dpad;
+        Elem* skv_r = sq_i + kBq * Dpad;
+        Elem* skv_i = skv_r + kBc * Dpad;
+        Elem* s_p = skv_i + kBc * Dpad;
 
-    const int64_t base_bh = bh * S * kD;
+        const int64_t base_bh = bh * S * D;
 
-    // Load Q tile [32, kD] into shared memory as planar TF32-rounded floats
-    for (int idx = threadIdx.x; idx < kBq * kD; idx += 128) {
-        const int r = idx / kD;
-        const int d = idx - r * kD;
-        if (q_base + r < S) {
-            const auto qv = cplx::internal::cplx_io<Z>::load(q + base_bh + (q_base + r) * kD + d);
-            sq_r[r * kDpad + d] = wmma::__float_to_tf32(static_cast<float>(qv.re));
-            sq_i[r * kDpad + d] = wmma::__float_to_tf32(static_cast<float>(qv.im));
-        } else {
-            sq_r[r * kDpad + d] = 0.0f;
-            sq_i[r * kDpad + d] = 0.0f;
-        }
-    }
-    if (threadIdx.x < kBq) {
-        row_m[threadIdx.x] = -1e38f;
-        row_l[threadIdx.x] = 0.0f;
-        row_alpha[threadIdx.x] = 1.0f;
-    }
-    __syncthreads();
-
-    // Per-lane output accumulators: each warp owns rows [w_row*16 .. +15], D tiles {w_col, w_col+2, ...}
-    // Each 16x16 tile has 256 elements / 32 lanes = 8 elements/lane: row = (lane >> 1) or lane/2?
-    // Map elem t in [0..7]: idx256 = t * 32 + lane -> local_r = idx256 >> 4, local_c = idx256 & 15.
-    float o_re[kWarpDtiles][8];
-    float o_im[kWarpDtiles][8];
-    #pragma unroll
-    for (int dt = 0; dt < kWarpDtiles; ++dt) {
-        #pragma unroll
-        for (int t = 0; t < 8; ++t) {
-            o_re[dt][t] = 0.0f;
-            o_im[dt][t] = 0.0f;
-        }
-    }
-
-    const int64_t block_q_max = q_base + (kBq - 1);
-    const int64_t max_k_global = causal ? ((block_q_max + 1 < S) ? (block_q_max + 1) : S) : S;
-
-    for (int64_t k0 = 0; k0 < max_k_global; k0 += kBc) {
-        // 1. Load K tile [32, kD]
-        for (int idx = threadIdx.x; idx < kBc * kD; idx += 128) {
-            const int j = idx / kD;
-            const int d = idx - j * kD;
-            if (k0 + j < S) {
-                const auto kv = cplx::internal::cplx_io<Z>::load(k + base_bh + (k0 + j) * kD + d);
-                skv_r[j * kDpad + d] = wmma::__float_to_tf32(static_cast<float>(kv.re));
-                skv_i[j * kDpad + d] = wmma::__float_to_tf32(static_cast<float>(kv.im));
+        for (int idx = threadIdx.x; idx < kBq * D; idx += 128) {
+            const int r = idx / D;
+            const int d = idx - r * D;
+            if (q_base + r < S) {
+                const auto qv = cplx::internal::cplx_io<Z>::load(q + base_bh + (q_base + r) * D + d);
+                sq_r[r * Dpad + d] = Tr::to_elem(static_cast<float>(qv.re));
+                sq_i[r * Dpad + d] = Tr::to_elem(static_cast<float>(qv.im));
             } else {
-                skv_r[j * kDpad + d] = 0.0f;
-                skv_i[j * kDpad + d] = 0.0f;
+                sq_r[r * Dpad + d] = Tr::to_elem(0.0f);
+                sq_i[r * Dpad + d] = Tr::to_elem(0.0f);
             }
+        }
+        if (threadIdx.x < kBq) {
+            row_m[threadIdx.x] = -1e38f;
+            row_l[threadIdx.x] = 0.0f;
+            row_alpha[threadIdx.x] = 1.0f;
         }
         __syncthreads();
 
-        // 2. WMMA: S_re = Q_re K_re^T + Q_im K_im^T, S_im = Q_im K_re^T - Q_re K_im^T
-        wmma::fragment<wmma::accumulator, 16, 16, 8, float> f_sr, f_si;
-        wmma::fill_fragment(f_sr, 0.0f);
-        wmma::fill_fragment(f_si, 0.0f);
+        float o_re[kMaxWarpDtiles][8];
+        float o_im[kMaxWarpDtiles][8];
         #pragma unroll
-        for (int kk = 0; kk < kD; kk += 8) {
-            wmma::fragment<wmma::matrix_a, 16, 16, 8, wmma::precision::tf32, wmma::row_major> a_r, a_i;
-            wmma::fragment<wmma::matrix_b, 16, 16, 8, wmma::precision::tf32, wmma::col_major> b_r, b_i;
-            wmma::load_matrix_sync(a_r, sq_r + (w_row * 16) * kDpad + kk, kDpad);
-            wmma::load_matrix_sync(a_i, sq_i + (w_row * 16) * kDpad + kk, kDpad);
-            wmma::load_matrix_sync(b_r, skv_r + (w_col * 16) * kDpad + kk, kDpad);
-            wmma::load_matrix_sync(b_i, skv_i + (w_col * 16) * kDpad + kk, kDpad);
-            wmma::mma_sync(f_sr, a_r, b_r, f_sr);
-            wmma::mma_sync(f_sr, a_i, b_i, f_sr);
-            wmma::mma_sync(f_si, a_i, b_r, f_si);
-            #pragma unroll
-            for (int e = 0; e < a_r.num_elements; ++e) a_r.x[e] = -a_r.x[e];
-            wmma::mma_sync(f_si, a_r, b_i, f_si);
-        }
-        wmma::store_matrix_sync(s_re + (w_row * 16) * kSld + w_col * 16, f_sr, kSld, wmma::mem_row_major);
-        wmma::store_matrix_sync(s_im + (w_row * 16) * kSld + w_col * 16, f_si, kSld, wmma::mem_row_major);
-        __syncthreads();
-
-        // 3. Online modulus softmax (4 warps x 8 rows = 32 rows; 32 lanes = 32 keys)
-        #pragma unroll
-        for (int rr = 0; rr < 8; ++rr) {
-            const int r = warp * 8 + rr;
-            const int64_t qi = q_base + r;
-            const int64_t kj = k0 + lane;
-            const bool valid = (qi < S) && (kj < S) && (!causal || kj <= qi);
-            float sc = -1e38f;
-            if (valid) {
-                const float sr = s_re[r * kSld + lane];
-                const float si = s_im[r * kSld + lane];
-                const float ar = fabsf(sr), ai = fabsf(si);
-                sc = ((ar > 1e18f || ai > 1e18f) ? hypotf(sr, si) : sqrtf(sr * sr + si * si)) * scale;
-            }
-            const float m_blk = warp_max_all(sc);
-            const float m_old = row_m[r];
-            const float l_old = row_l[r];
-            const float m_new = fmaxf(m_old, m_blk);
-            const float alpha = (l_old > 0.0f) ? expf(m_old - m_new) : 0.0f;
-            const float p = (valid && sc > -1e37f) ? expf(sc - m_new) : 0.0f;
-            const float p_sum = warp_sum_all(p);
-            s_re[r * kSld + lane] = wmma::__float_to_tf32(p);
-            if (lane == 0) {
-                row_alpha[r] = alpha;
-                row_m[r] = m_new;
-                row_l[r] = l_old * alpha + p_sum;
-            }
-        }
-
-        // 4. Overwrite K SMEM with V tile [32, kD] (all warps finished reading K at barrier above)
-        for (int idx = threadIdx.x; idx < kBc * kD; idx += 128) {
-            const int j = idx / kD;
-            const int d = idx - j * kD;
-            if (k0 + j < S) {
-                const auto vv = cplx::internal::cplx_io<Z>::load(v + base_bh + (k0 + j) * kD + d);
-                skv_r[j * kDpad + d] = wmma::__float_to_tf32(static_cast<float>(vv.re));
-                skv_i[j * kDpad + d] = wmma::__float_to_tf32(static_cast<float>(vv.im));
-            } else {
-                skv_r[j * kDpad + d] = 0.0f;
-                skv_i[j * kDpad + d] = 0.0f;
-            }
-        }
-        __syncthreads();
-
-        // 5. WMMA: O_re = alpha * O_re + P @ V_re, O_im = alpha * O_im + P @ V_im
-        float* w_tmp = s_im + warp * 256;  // 4 warps * 256 floats = 1024 <= 32*36 = 1152 floats!
-        #pragma unroll
-        for (int dt_loc = 0; dt_loc < kWarpDtiles; ++dt_loc) {
-            const int dt = w_col + dt_loc * 2;
-            if (dt >= kDtiles) break;
-            const int d_off = dt * 16;
-            wmma::fragment<wmma::accumulator, 16, 16, 8, float> f_or, f_oi;
-            wmma::fill_fragment(f_or, 0.0f);
-            wmma::fill_fragment(f_oi, 0.0f);
-            #pragma unroll
-            for (int kk = 0; kk < kBc; kk += 8) {
-                wmma::fragment<wmma::matrix_a, 16, 16, 8, wmma::precision::tf32, wmma::row_major> a_p;
-                wmma::fragment<wmma::matrix_b, 16, 16, 8, wmma::precision::tf32, wmma::row_major> b_vr, b_vi;
-                wmma::load_matrix_sync(a_p, s_re + (w_row * 16) * kSld + kk, kSld);
-                wmma::load_matrix_sync(b_vr, skv_r + kk * kDpad + d_off, kDpad);
-                wmma::load_matrix_sync(b_vi, skv_i + kk * kDpad + d_off, kDpad);
-                wmma::mma_sync(f_or, a_p, b_vr, f_or);
-                wmma::mma_sync(f_oi, a_p, b_vi, f_oi);
-            }
-            wmma::store_matrix_sync(w_tmp, f_or, 16, wmma::mem_row_major);
-            __syncwarp();
+        for (int dt = 0; dt < kMaxWarpDtiles; ++dt) {
             #pragma unroll
             for (int t = 0; t < 8; ++t) {
-                const int idx256 = t * 32 + lane;
-                const int lr = idx256 >> 4;
-                const float alpha = row_alpha[w_row * 16 + lr];
-                o_re[dt_loc][t] = fmaf(o_re[dt_loc][t], alpha, w_tmp[idx256]);
+                o_re[dt][t] = 0.0f;
+                o_im[dt][t] = 0.0f;
             }
-            __syncwarp();
-            wmma::store_matrix_sync(w_tmp, f_oi, 16, wmma::mem_row_major);
-            __syncwarp();
-            #pragma unroll
-            for (int t = 0; t < 8; ++t) {
-                const int idx256 = t * 32 + lane;
-                const int lr = idx256 >> 4;
-                const float alpha = row_alpha[w_row * 16 + lr];
-                o_im[dt_loc][t] = fmaf(o_im[dt_loc][t], alpha, w_tmp[idx256]);
-            }
-            __syncwarp();
         }
-        __syncthreads();
-    }
 
-    // 6. Final normalize and write out
-    #pragma unroll
-    for (int dt_loc = 0; dt_loc < kWarpDtiles; ++dt_loc) {
-        const int dt = w_col + dt_loc * 2;
-        if (dt >= kDtiles) break;
-        const int d_off = dt * 16;
-        #pragma unroll
-        for (int t = 0; t < 8; ++t) {
-            const int idx256 = t * 32 + lane;
-            const int lr = idx256 >> 4;
-            const int lc = idx256 & 15;
-            const int r = w_row * 16 + lr;
-            const int64_t qi = q_base + r;
+        const int64_t block_q_max = q_base + (kBq - 1);
+        const int64_t max_k_global = causal ? ((block_q_max + 1 < S) ? (block_q_max + 1) : S) : S;
+
+        for (int64_t k0 = 0; k0 < max_k_global; k0 += kBc) {
+            for (int idx = threadIdx.x; idx < kBc * D; idx += 128) {
+                const int j = idx / D;
+                const int d = idx - j * D;
+                if (k0 + j < S) {
+                    const auto kv = cplx::internal::cplx_io<Z>::load(k + base_bh + (k0 + j) * D + d);
+                    skv_r[j * Dpad + d] = Tr::to_elem(static_cast<float>(kv.re));
+                    skv_i[j * Dpad + d] = Tr::to_elem(static_cast<float>(kv.im));
+                } else {
+                    skv_r[j * Dpad + d] = Tr::to_elem(0.0f);
+                    skv_i[j * Dpad + d] = Tr::to_elem(0.0f);
+                }
+            }
+            __syncthreads();
+
+            wmma::fragment<wmma::accumulator, 16, 16, kKStep, float> f_sr, f_si;
+            wmma::fill_fragment(f_sr, 0.0f);
+            wmma::fill_fragment(f_si, 0.0f);
+            for (int kk = 0; kk < D; kk += kKStep) {
+                wmma::fragment<wmma::matrix_a, 16, 16, kKStep, FragT, wmma::row_major> a_r, a_i;
+                wmma::fragment<wmma::matrix_b, 16, 16, kKStep, FragT, wmma::col_major> b_r, b_i;
+                wmma::load_matrix_sync(a_r, sq_r + (w_row * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(a_i, sq_i + (w_row * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(b_r, skv_r + (w_col * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(b_i, skv_i + (w_col * 16) * Dpad + kk, Dpad);
+                wmma::mma_sync(f_sr, a_r, b_r, f_sr);
+                wmma::mma_sync(f_sr, a_i, b_i, f_sr);
+                wmma::mma_sync(f_si, a_i, b_r, f_si);
+                #pragma unroll
+                for (int e = 0; e < a_r.num_elements; ++e) a_r.x[e] = Tr::neg_elem(a_r.x[e]);
+                wmma::mma_sync(f_si, a_r, b_i, f_si);
+            }
+            wmma::store_matrix_sync(s_re + (w_row * 16) * kSldF + w_col * 16, f_sr, kSldF, wmma::mem_row_major);
+            wmma::store_matrix_sync(s_im + (w_row * 16) * kSldF + w_col * 16, f_si, kSldF, wmma::mem_row_major);
+            __syncthreads();
+
+            #pragma unroll
+            for (int rr = 0; rr < 8; ++rr) {
+                const int r = warp * 8 + rr;
+                const int64_t qi = q_base + r;
+                const int64_t kj = k0 + lane;
+                const bool valid = (qi < S) && (kj < S) && (!causal || kj <= qi);
+                float sc = -1e38f;
+                if (valid) {
+                    const float sr = s_re[r * kSldF + lane];
+                    const float si = s_im[r * kSldF + lane];
+                    const float ar = fabsf(sr), ai = fabsf(si);
+                    sc = ((ar > 1e18f || ai > 1e18f) ? hypotf(sr, si) : sqrtf(sr * sr + si * si)) * scale;
+                }
+                const float m_blk = warp_max_all(sc);
+                const float m_old = row_m[r];
+                const float l_old = row_l[r];
+                const float m_new = fmaxf(m_old, m_blk);
+                const float alpha = (l_old > 0.0f) ? expf(m_old - m_new) : 0.0f;
+                const float p = (valid && sc > -1e37f) ? expf(sc - m_new) : 0.0f;
+                const float p_sum = warp_sum_all(p);
+                s_p[r * kSldE + lane] = Tr::to_elem(p);
+                if (lane == 0) {
+                    row_alpha[r] = alpha;
+                    row_m[r] = m_new;
+                    row_l[r] = l_old * alpha + p_sum;
+                }
+            }
+
+            for (int idx = threadIdx.x; idx < kBc * D; idx += 128) {
+                const int j = idx / D;
+                const int d = idx - j * D;
+                if (k0 + j < S) {
+                    const auto vv = cplx::internal::cplx_io<Z>::load(v + base_bh + (k0 + j) * D + d);
+                    skv_r[j * Dpad + d] = Tr::to_elem(static_cast<float>(vv.re));
+                    skv_i[j * Dpad + d] = Tr::to_elem(static_cast<float>(vv.im));
+                } else {
+                    skv_r[j * Dpad + d] = Tr::to_elem(0.0f);
+                    skv_i[j * Dpad + d] = Tr::to_elem(0.0f);
+                }
+            }
+            __syncthreads();
+
+            float* w_tmp = s_im + warp * 256;
+            #pragma unroll
+            for (int dt_loc = 0; dt_loc < kMaxWarpDtiles; ++dt_loc) {
+                const int dt = w_col + dt_loc * 2;
+                if (dt >= Dtiles) break;
+                const int d_off = dt * 16;
+                wmma::fragment<wmma::accumulator, 16, 16, kKStep, float> f_or, f_oi;
+                wmma::fill_fragment(f_or, 0.0f);
+                wmma::fill_fragment(f_oi, 0.0f);
+                #pragma unroll
+                for (int kk = 0; kk < kBc; kk += kKStep) {
+                    wmma::fragment<wmma::matrix_a, 16, 16, kKStep, FragT, wmma::row_major> a_p;
+                    wmma::fragment<wmma::matrix_b, 16, 16, kKStep, FragT, wmma::row_major> b_vr, b_vi;
+                    wmma::load_matrix_sync(a_p, s_p + (w_row * 16) * kSldE + kk, kSldE);
+                    wmma::load_matrix_sync(b_vr, skv_r + kk * Dpad + d_off, Dpad);
+                    wmma::load_matrix_sync(b_vi, skv_i + kk * Dpad + d_off, Dpad);
+                    wmma::mma_sync(f_or, a_p, b_vr, f_or);
+                    wmma::mma_sync(f_oi, a_p, b_vi, f_oi);
+                }
+                wmma::store_matrix_sync(w_tmp, f_or, 16, wmma::mem_row_major);
+                __syncwarp();
+                #pragma unroll
+                for (int t = 0; t < 8; ++t) {
+                    const int idx256 = t * 32 + lane;
+                    const int lr = idx256 >> 4;
+                    const float alpha = row_alpha[w_row * 16 + lr];
+                    o_re[dt_loc][t] = fmaf(o_re[dt_loc][t], alpha, w_tmp[idx256]);
+                }
+                __syncwarp();
+                wmma::store_matrix_sync(w_tmp, f_oi, 16, wmma::mem_row_major);
+                __syncwarp();
+                #pragma unroll
+                for (int t = 0; t < 8; ++t) {
+                    const int idx256 = t * 32 + lane;
+                    const int lr = idx256 >> 4;
+                    const float alpha = row_alpha[w_row * 16 + lr];
+                    o_im[dt_loc][t] = fmaf(o_im[dt_loc][t], alpha, w_tmp[idx256]);
+                }
+                __syncwarp();
+            }
+            __syncthreads();
+        }
+
+        if (out_lse != nullptr && threadIdx.x < kBq) {
+            const int64_t qi = q_base + threadIdx.x;
             if (qi < S) {
-                const float l = row_l[r];
-                const float inv_l = (l > 0.0f) ? (1.0f / l) : 0.0f;
-                cplx::internal::cplx_io<Z>::store(
-                    out + base_bh + qi * kD + d_off + lc,
-                    cplx::cfloat(o_re[dt_loc][t] * inv_l, o_im[dt_loc][t] * inv_l));
+                const float l = row_l[threadIdx.x];
+                out_lse[bh * S + qi] = (l > 0.0f) ? (row_m[threadIdx.x] + logf(l)) : -1e38f;
+            }
+        }
+
+        #pragma unroll
+        for (int dt_loc = 0; dt_loc < kMaxWarpDtiles; ++dt_loc) {
+            const int dt = w_col + dt_loc * 2;
+            if (dt >= Dtiles) break;
+            const int d_off = dt * 16;
+            #pragma unroll
+            for (int t = 0; t < 8; ++t) {
+                const int idx256 = t * 32 + lane;
+                const int lr = idx256 >> 4;
+                const int lc = idx256 & 15;
+                const int r = w_row * 16 + lr;
+                const int64_t qi = q_base + r;
+                if (qi < S) {
+                    const float l = row_l[r];
+                    const float inv_l = (l > 0.0f) ? (1.0f / l) : 0.0f;
+                    cplx::internal::cplx_io<Z>::store(
+                        out + base_bh + qi * D + d_off + lc,
+                        cplx::cfloat(o_re[dt_loc][t] * inv_l, o_im[dt_loc][t] * inv_l));
+                }
             }
         }
     }
 #else
-    (void)q; (void)k; (void)v; (void)out; (void)S; (void)scale; (void)causal;
+    (void)q; (void)k; (void)v; (void)out; (void)out_lse; (void)S; (void)D; (void)scale; (void)causal;
+#endif
+}
+
+// Pre-pass for Flash Modulus Attention backward: D_i = Re(<dO_i, O_i>) = sum_d (dO.re*O.re + dO.im*O.im)
+template <typename Z>
+__global__ void complex_attn_abs_bwd_pre_D_kernel(const Z* __restrict__ out,
+                                                  const Z* __restrict__ grad_out,
+                                                  float* __restrict__ D_buf,
+                                                  int64_t total_rows,
+                                                  int D) {
+    const int64_t row = static_cast<int64_t>(blockIdx.x) * (blockDim.x >> 5) + (threadIdx.x >> 5);
+    if (row >= total_rows) return;
+    const int lane = threadIdx.x & 31;
+    const Z* o_row = out + row * D;
+    const Z* do_row = grad_out + row * D;
+    float acc = 0.0f;
+    for (int d = lane; d < D; d += 32) {
+        const auto ov = cplx::internal::cplx_io<Z>::load(o_row + d);
+        const auto dov = cplx::internal::cplx_io<Z>::load(do_row + d);
+        acc = fmaf(static_cast<float>(ov.re), static_cast<float>(dov.re), acc);
+        acc = fmaf(static_cast<float>(ov.im), static_cast<float>(dov.im), acc);
+    }
+    acc = warp_sum(acc);
+    if (lane == 0) D_buf[row] = acc;
+}
+
+template <typename Z>
+__global__ void copy_f32_pairs_to_cplx_kernel(const float* __restrict__ src, Z* __restrict__ dst, int64_t n) {
+    const int64_t i = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < n) {
+        cplx::internal::cplx_io<Z>::store(dst + i, cplx::cfloat(src[i * 2], src[i * 2 + 1]));
+    }
+}
+
+// Tiled O(1)-VRAM FlashAttention-2 WMMA Backward (K/V-outer loop: zero atomics on dK/dV, float atomicAdd on dQ).
+template <typename Z, int kMaxD, int kMode>
+__global__ void complex_attn_abs_wmma_bwd_kernel(const Z* __restrict__ q,
+                                                 const Z* __restrict__ k,
+                                                 const Z* __restrict__ v,
+                                                 const float* __restrict__ lse,
+                                                 const float* __restrict__ D_buf,
+                                                 const Z* __restrict__ grad_out,
+                                                 float* __restrict__ dq_f32,
+                                                 Z* __restrict__ grad_k,
+                                                 Z* __restrict__ grad_v,
+                                                 int64_t S,
+                                                 int32_t D,
+                                                 float scale,
+                                                 int32_t causal) {
+#if defined(__CUDA_ARCH__) && (__CUDA_ARCH__ >= 750)
+    if constexpr (kMode != 1 && __CUDA_ARCH__ < 800) {
+        return;
+    } else {
+        using namespace nvcuda;
+        using Tr = WmmaTraits<kMode>;
+        using Elem = typename Tr::StorageT;
+        using FragT = typename Tr::FragT;
+        constexpr int kBq = 32;
+        constexpr int kBc = 32;
+        constexpr int kSldE = Tr::kSld;
+        constexpr int kSldF = 36;
+        constexpr int kKStep = Tr::kKStep;
+        constexpr int kMaxWarpDtiles = (kMaxD / 16 + 1) / 2;
+
+        const int Dpad = D + Tr::kPad;
+        const int Dtiles = D >> 4;
+        const int64_t bh = blockIdx.y;
+        const int64_t k_base = static_cast<int64_t>(blockIdx.x) * kBc;
+        const int warp = threadIdx.x >> 5;
+        const int lane = threadIdx.x & 31;
+        const int w_row = warp >> 1;
+        const int w_col = warp & 1;
+
+        extern __shared__ unsigned char smem_raw[];
+        float* s_f1 = reinterpret_cast<float*>(smem_raw);
+        float* s_f2 = s_f1 + kBq * kSldF;
+        float* s_l = s_f2 + kBq * kSldF;
+        float* s_d = s_l + kBq;
+        Elem* sk_r = reinterpret_cast<Elem*>(s_d + kBq);
+        Elem* sk_i = sk_r + kBc * Dpad;
+        Elem* sv_r = sk_i + kBc * Dpad;
+        Elem* sv_i = sv_r + kBc * Dpad;
+        Elem* sq_r = sv_i + kBc * Dpad;
+        Elem* sq_i = sq_r + kBq * Dpad;
+        Elem* sdo_r = sq_i + kBq * Dpad;
+        Elem* sdo_i = sdo_r + kBq * Dpad;
+        Elem* s_p = sdo_i + kBq * Dpad;
+        Elem* s_gr = s_p + kBq * kSldE;
+        Elem* s_gi = s_gr + kBq * kSldE;
+
+        const int64_t base_bh = bh * S * D;
+
+        for (int idx = threadIdx.x; idx < kBc * D; idx += 128) {
+            const int j = idx / D;
+            const int d = idx - j * D;
+            if (k_base + j < S) {
+                const auto kv = cplx::internal::cplx_io<Z>::load(k + base_bh + (k_base + j) * D + d);
+                const auto vv = cplx::internal::cplx_io<Z>::load(v + base_bh + (k_base + j) * D + d);
+                sk_r[j * Dpad + d] = Tr::to_elem(static_cast<float>(kv.re));
+                sk_i[j * Dpad + d] = Tr::to_elem(static_cast<float>(kv.im));
+                sv_r[j * Dpad + d] = Tr::to_elem(static_cast<float>(vv.re));
+                sv_i[j * Dpad + d] = Tr::to_elem(static_cast<float>(vv.im));
+            } else {
+                sk_r[j * Dpad + d] = Tr::to_elem(0.0f);
+                sk_i[j * Dpad + d] = Tr::to_elem(0.0f);
+                sv_r[j * Dpad + d] = Tr::to_elem(0.0f);
+                sv_i[j * Dpad + d] = Tr::to_elem(0.0f);
+            }
+        }
+        __syncthreads();
+
+        float dk_re[kMaxWarpDtiles][8], dk_im[kMaxWarpDtiles][8];
+        float dv_re[kMaxWarpDtiles][8], dv_im[kMaxWarpDtiles][8];
+        #pragma unroll
+        for (int dt = 0; dt < kMaxWarpDtiles; ++dt) {
+            #pragma unroll
+            for (int t = 0; t < 8; ++t) {
+                dk_re[dt][t] = 0.0f; dk_im[dt][t] = 0.0f;
+                dv_re[dt][t] = 0.0f; dv_im[dt][t] = 0.0f;
+            }
+        }
+
+        const int64_t q_start = causal ? (k_base & ~static_cast<int64_t>(kBq - 1)) : 0;
+        for (int64_t q0 = q_start; q0 < S; q0 += kBq) {
+            for (int idx = threadIdx.x; idx < kBq * D; idx += 128) {
+                const int r = idx / D;
+                const int d = idx - r * D;
+                if (q0 + r < S) {
+                    const auto qv = cplx::internal::cplx_io<Z>::load(q + base_bh + (q0 + r) * D + d);
+                    const auto dov = cplx::internal::cplx_io<Z>::load(grad_out + base_bh + (q0 + r) * D + d);
+                    sq_r[r * Dpad + d] = Tr::to_elem(static_cast<float>(qv.re));
+                    sq_i[r * Dpad + d] = Tr::to_elem(static_cast<float>(qv.im));
+                    sdo_r[r * Dpad + d] = Tr::to_elem(static_cast<float>(dov.re));
+                    sdo_i[r * Dpad + d] = Tr::to_elem(static_cast<float>(dov.im));
+                } else {
+                    sq_r[r * Dpad + d] = Tr::to_elem(0.0f);
+                    sq_i[r * Dpad + d] = Tr::to_elem(0.0f);
+                    sdo_r[r * Dpad + d] = Tr::to_elem(0.0f);
+                    sdo_i[r * Dpad + d] = Tr::to_elem(0.0f);
+                }
+            }
+            if (threadIdx.x < kBq) {
+                const int64_t qi = q0 + threadIdx.x;
+                s_l[threadIdx.x] = (qi < S) ? lse[bh * S + qi] : 0.0f;
+                s_d[threadIdx.x] = (qi < S) ? D_buf[bh * S + qi] : 0.0f;
+            }
+            __syncthreads();
+
+            wmma::fragment<wmma::accumulator, 16, 16, kKStep, float> f_zr, f_zi, f_dp;
+            wmma::fill_fragment(f_zr, 0.0f);
+            wmma::fill_fragment(f_zi, 0.0f);
+            wmma::fill_fragment(f_dp, 0.0f);
+            for (int kk = 0; kk < D; kk += kKStep) {
+                wmma::fragment<wmma::matrix_a, 16, 16, kKStep, FragT, wmma::row_major> a_r, a_i;
+                wmma::fragment<wmma::matrix_b, 16, 16, kKStep, FragT, wmma::col_major> b_r, b_i;
+                wmma::load_matrix_sync(a_r, sq_r + (w_row * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(a_i, sq_i + (w_row * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(b_r, sk_r + (w_col * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(b_i, sk_i + (w_col * 16) * Dpad + kk, Dpad);
+                wmma::mma_sync(f_zr, a_r, b_r, f_zr);
+                wmma::mma_sync(f_zr, a_i, b_i, f_zr);
+                wmma::mma_sync(f_zi, a_i, b_r, f_zi);
+                #pragma unroll
+                for (int e = 0; e < a_r.num_elements; ++e) a_r.x[e] = Tr::neg_elem(a_r.x[e]);
+                wmma::mma_sync(f_zi, a_r, b_i, f_zi);
+
+                wmma::load_matrix_sync(a_r, sdo_r + (w_row * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(a_i, sdo_i + (w_row * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(b_r, sv_r + (w_col * 16) * Dpad + kk, Dpad);
+                wmma::load_matrix_sync(b_i, sv_i + (w_col * 16) * Dpad + kk, Dpad);
+                wmma::mma_sync(f_dp, a_r, b_r, f_dp);
+                wmma::mma_sync(f_dp, a_i, b_i, f_dp);
+            }
+            wmma::store_matrix_sync(s_f1 + (w_row * 16) * kSldF + w_col * 16, f_zr, kSldF, wmma::mem_row_major);
+            wmma::store_matrix_sync(s_f2 + (w_row * 16) * kSldF + w_col * 16, f_zi, kSldF, wmma::mem_row_major);
+            __syncthreads();
+
+            float zr_loc[8], zi_loc[8];
+            #pragma unroll
+            for (int rr = 0; rr < 8; ++rr) {
+                const int r = warp * 8 + rr;
+                zr_loc[rr] = s_f1[r * kSldF + lane];
+                zi_loc[rr] = s_f2[r * kSldF + lane];
+            }
+            __syncthreads();
+            wmma::store_matrix_sync(s_f1 + (w_row * 16) * kSldF + w_col * 16, f_dp, kSldF, wmma::mem_row_major);
+            __syncthreads();
+
+            #pragma unroll
+            for (int rr = 0; rr < 8; ++rr) {
+                const int r = warp * 8 + rr;
+                const int64_t qi = q0 + r;
+                const int64_t kj = k_base + lane;
+                const bool valid = (qi < S) && (kj < S) && (!causal || kj <= qi);
+                float p_val = 0.0f, gr_val = 0.0f, gi_val = 0.0f;
+                if (valid) {
+                    const float zr = zr_loc[rr];
+                    const float zi = zi_loc[rr];
+                    const float ar = fabsf(zr), ai = fabsf(zi);
+                    const float rad = (ar > 1e18f || ai > 1e18f) ? hypotf(zr, zi) : sqrtf(zr * zr + zi * zi);
+                    const float sc = rad * scale;
+                    p_val = expf(sc - s_l[r]);
+                    const float dp = s_f1[r * kSldF + lane];
+                    const float ds = p_val * (dp - s_d[r]);
+                    if (rad > 1e-12f) {
+                        const float coeff = (ds * scale) / rad;
+                        gr_val = coeff * zr;
+                        gi_val = coeff * zi;
+                    }
+                }
+                s_p[r * kSldE + lane] = Tr::to_elem(p_val);
+                s_gr[r * kSldE + lane] = Tr::to_elem(gr_val);
+                s_gi[r * kSldE + lane] = Tr::to_elem(gi_val);
+            }
+            __syncthreads();
+
+            float* w_tmp = s_f2 + warp * 256;
+            #pragma unroll
+            for (int dt_loc = 0; dt_loc < kMaxWarpDtiles; ++dt_loc) {
+                const int dt = w_col + dt_loc * 2;
+                if (dt >= Dtiles) break;
+                const int d_off = dt * 16;
+
+                if (grad_v != nullptr) {
+                    wmma::fragment<wmma::accumulator, 16, 16, kKStep, float> f_vr, f_vi;
+                    wmma::fill_fragment(f_vr, 0.0f);
+                    wmma::fill_fragment(f_vi, 0.0f);
+                    #pragma unroll
+                    for (int kk = 0; kk < kBq; kk += kKStep) {
+                        wmma::fragment<wmma::matrix_a, 16, 16, kKStep, FragT, wmma::col_major> a_pt;
+                        wmma::fragment<wmma::matrix_b, 16, 16, kKStep, FragT, wmma::row_major> b_dor, b_doi;
+                        wmma::load_matrix_sync(a_pt, s_p + kk * kSldE + w_row * 16, kSldE);
+                        wmma::load_matrix_sync(b_dor, sdo_r + kk * Dpad + d_off, Dpad);
+                        wmma::load_matrix_sync(b_doi, sdo_i + kk * Dpad + d_off, Dpad);
+                        wmma::mma_sync(f_vr, a_pt, b_dor, f_vr);
+                        wmma::mma_sync(f_vi, a_pt, b_doi, f_vi);
+                    }
+                    wmma::store_matrix_sync(w_tmp, f_vr, 16, wmma::mem_row_major);
+                    __syncwarp();
+                    #pragma unroll
+                    for (int t = 0; t < 8; ++t) dv_re[dt_loc][t] += w_tmp[t * 32 + lane];
+                    __syncwarp();
+                    wmma::store_matrix_sync(w_tmp, f_vi, 16, wmma::mem_row_major);
+                    __syncwarp();
+                    #pragma unroll
+                    for (int t = 0; t < 8; ++t) dv_im[dt_loc][t] += w_tmp[t * 32 + lane];
+                    __syncwarp();
+                }
+
+                if (grad_k != nullptr) {
+                    wmma::fragment<wmma::accumulator, 16, 16, kKStep, float> f_kr, f_ki;
+                    wmma::fill_fragment(f_kr, 0.0f);
+                    wmma::fill_fragment(f_ki, 0.0f);
+                    #pragma unroll
+                    for (int kk = 0; kk < kBq; kk += kKStep) {
+                        wmma::fragment<wmma::matrix_a, 16, 16, kKStep, FragT, wmma::col_major> a_grt, a_git;
+                        wmma::fragment<wmma::matrix_b, 16, 16, kKStep, FragT, wmma::row_major> b_qr, b_qi;
+                        wmma::load_matrix_sync(a_grt, s_gr + kk * kSldE + w_row * 16, kSldE);
+                        wmma::load_matrix_sync(a_git, s_gi + kk * kSldE + w_row * 16, kSldE);
+                        wmma::load_matrix_sync(b_qr, sq_r + kk * Dpad + d_off, Dpad);
+                        wmma::load_matrix_sync(b_qi, sq_i + kk * Dpad + d_off, Dpad);
+                        wmma::mma_sync(f_kr, a_grt, b_qr, f_kr);
+                        wmma::mma_sync(f_kr, a_git, b_qi, f_kr);
+                        wmma::mma_sync(f_ki, a_grt, b_qi, f_ki);
+                        #pragma unroll
+                        for (int e = 0; e < a_git.num_elements; ++e) a_git.x[e] = Tr::neg_elem(a_git.x[e]);
+                        wmma::mma_sync(f_ki, a_git, b_qr, f_ki);
+                    }
+                    wmma::store_matrix_sync(w_tmp, f_kr, 16, wmma::mem_row_major);
+                    __syncwarp();
+                    #pragma unroll
+                    for (int t = 0; t < 8; ++t) dk_re[dt_loc][t] += w_tmp[t * 32 + lane];
+                    __syncwarp();
+                    wmma::store_matrix_sync(w_tmp, f_ki, 16, wmma::mem_row_major);
+                    __syncwarp();
+                    #pragma unroll
+                    for (int t = 0; t < 8; ++t) dk_im[dt_loc][t] += w_tmp[t * 32 + lane];
+                    __syncwarp();
+                }
+
+                if (dq_f32 != nullptr) {
+                    wmma::fragment<wmma::accumulator, 16, 16, kKStep, float> f_qr, f_qi;
+                    wmma::fill_fragment(f_qr, 0.0f);
+                    wmma::fill_fragment(f_qi, 0.0f);
+                    #pragma unroll
+                    for (int kk = 0; kk < kBc; kk += kKStep) {
+                        wmma::fragment<wmma::matrix_a, 16, 16, kKStep, FragT, wmma::row_major> a_gr, a_gi;
+                        wmma::fragment<wmma::matrix_b, 16, 16, kKStep, FragT, wmma::row_major> b_kr, b_ki;
+                        wmma::load_matrix_sync(a_gr, s_gr + (w_row * 16) * kSldE + kk, kSldE);
+                        wmma::load_matrix_sync(a_gi, s_gi + (w_row * 16) * kSldE + kk, kSldE);
+                        wmma::load_matrix_sync(b_kr, sk_r + kk * Dpad + d_off, Dpad);
+                        wmma::load_matrix_sync(b_ki, sk_i + kk * Dpad + d_off, Dpad);
+                        wmma::mma_sync(f_qr, a_gr, b_kr, f_qr);
+                        wmma::mma_sync(f_qi, a_gr, b_ki, f_qi);
+                        wmma::mma_sync(f_qi, a_gi, b_kr, f_qi);
+                        #pragma unroll
+                        for (int e = 0; e < a_gi.num_elements; ++e) a_gi.x[e] = Tr::neg_elem(a_gi.x[e]);
+                        wmma::mma_sync(f_qr, a_gi, b_ki, f_qr);
+                    }
+                    wmma::store_matrix_sync(w_tmp, f_qr, 16, wmma::mem_row_major);
+                    __syncwarp();
+                    #pragma unroll
+                    for (int t = 0; t < 8; ++t) {
+                        const int idx256 = t * 32 + lane;
+                        const int lr = idx256 >> 4;
+                        const int lc = idx256 & 15;
+                        const int64_t qi = q0 + w_row * 16 + lr;
+                        if (qi < S) {
+                            atomicAdd(dq_f32 + (base_bh + qi * D + d_off + lc) * 2 + 0, w_tmp[idx256]);
+                        }
+                    }
+                    __syncwarp();
+                    wmma::store_matrix_sync(w_tmp, f_qi, 16, wmma::mem_row_major);
+                    __syncwarp();
+                    #pragma unroll
+                    for (int t = 0; t < 8; ++t) {
+                        const int idx256 = t * 32 + lane;
+                        const int lr = idx256 >> 4;
+                        const int lc = idx256 & 15;
+                        const int64_t qi = q0 + w_row * 16 + lr;
+                        if (qi < S) {
+                            atomicAdd(dq_f32 + (base_bh + qi * D + d_off + lc) * 2 + 1, w_tmp[idx256]);
+                        }
+                    }
+                    __syncwarp();
+                }
+            }
+            __syncthreads();
+        }
+
+        #pragma unroll
+        for (int dt_loc = 0; dt_loc < kMaxWarpDtiles; ++dt_loc) {
+            const int dt = w_col + dt_loc * 2;
+            if (dt >= Dtiles) break;
+            const int d_off = dt * 16;
+            #pragma unroll
+            for (int t = 0; t < 8; ++t) {
+                const int idx256 = t * 32 + lane;
+                const int lr = idx256 >> 4;
+                const int lc = idx256 & 15;
+                const int64_t kj = k_base + w_row * 16 + lr;
+                if (kj < S) {
+                    if (grad_k != nullptr) {
+                        cplx::internal::cplx_io<Z>::store(
+                            grad_k + base_bh + kj * D + d_off + lc,
+                            cplx::cfloat(dk_re[dt_loc][t], dk_im[dt_loc][t]));
+                    }
+                    if (grad_v != nullptr) {
+                        cplx::internal::cplx_io<Z>::store(
+                            grad_v + base_bh + kj * D + d_off + lc,
+                            cplx::cfloat(dv_re[dt_loc][t], dv_im[dt_loc][t]));
+                    }
+                }
+            }
+        }
+    }
+#else
+    (void)q; (void)k; (void)v; (void)lse; (void)D_buf; (void)grad_out;
+    (void)dq_f32; (void)grad_k; (void)grad_v; (void)S; (void)D; (void)scale; (void)causal;
 #endif
 }
 
@@ -1051,27 +1487,49 @@ CPLX_API int32_t cplx_spectral_scatter_2d(const cplx_tensor_desc_t* in_modes,
 
 namespace {
 
-inline bool current_device_supports_tf32_wmma() noexcept {
+inline int current_device_sm_major() noexcept {
     int dev = 0;
-    if (cudaGetDevice(&dev) != cudaSuccess) return false;
-    int major = 0;
-    if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess) return false;
-    return major >= 8;
+    if (cudaGetDevice(&dev) != cudaSuccess) return 0;
+    int major = 0, minor = 0;
+    if (cudaDeviceGetAttribute(&major, cudaDevAttrComputeCapabilityMajor, dev) != cudaSuccess) return 0;
+    if (cudaDeviceGetAttribute(&minor, cudaDevAttrComputeCapabilityMinor, dev) != cudaSuccess) return 0;
+    return major * 10 + minor;
 }
 
-template <typename Z, int kD>
-inline int32_t launch_attn_abs_wmma(const Z* q, const Z* k, const Z* v, Z* out,
-                                    int64_t BH, int64_t S, float scale, int32_t causal,
-                                    cudaStream_t stream) noexcept {
+inline int current_device_max_smem() noexcept {
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess) return 48 * 1024;
+    int max_smem = 48 * 1024;
+    cudaDeviceGetAttribute(&max_smem, cudaDevAttrMaxSharedMemoryPerBlockOptin, dev);
+    return max_smem;
+}
+
+template <typename Fn>
+int32_t dispatch_wmma_complex(int32_t dtype, Fn&& fn) noexcept {
+    switch (dtype) {
+        case CPLX_DTYPE_CHALF:  return fn(cplx::chalf{});
+        case CPLX_DTYPE_CBF16:  return fn(cplx::cbf16{});
+        case CPLX_DTYPE_CFLOAT: return fn(cplx::cfloat{});
+        default: return cplx::internal::fail("WMMA attention supports chalf/cbf16/cfloat");
+    }
+}
+
+template <typename Z, int kMaxD, int kMode>
+inline int32_t launch_attn_abs_wmma_fwd(const Z* q, const Z* k, const Z* v, Z* out, float* out_lse,
+                                        int64_t BH, int64_t S, int32_t D, float scale, int32_t causal,
+                                        cudaStream_t stream) noexcept {
+    using Tr = WmmaTraits<kMode>;
     constexpr int kBq = 32;
     constexpr int kBc = 32;
-    constexpr int kDpad = kD + 4;
-    constexpr int kSld = 36;
-    const size_t smem_bytes =
-        (static_cast<size_t>(2 * kBq * kDpad + 2 * kBc * kDpad + 2 * kBq * kSld + 3 * kBq)) * sizeof(float);
+    const int Dpad = D + Tr::kPad;
+    constexpr int kSldE = Tr::kSld;
+    constexpr int kSldF = 36;
+    const size_t float_bytes = static_cast<size_t>(2 * kBq * kSldF + 3 * kBq) * sizeof(float);
+    const size_t elem_bytes = static_cast<size_t>(2 * kBq * Dpad + 2 * kBc * Dpad + kBq * kSldE) * sizeof(typename Tr::StorageT);
+    const size_t smem_bytes = float_bytes + elem_bytes;
     if (smem_bytes > 48 * 1024) {
         const cudaError_t attr_err = cudaFuncSetAttribute(
-            complex_attn_abs_wmma_fwd_kernel<Z, kD>,
+            complex_attn_abs_wmma_fwd_kernel<Z, kMaxD, kMode>,
             cudaFuncAttributeMaxDynamicSharedMemorySize,
             static_cast<int>(smem_bytes));
         if (attr_err != cudaSuccess) {
@@ -1079,27 +1537,94 @@ inline int32_t launch_attn_abs_wmma(const Z* q, const Z* k, const Z* v, Z* out,
         }
     }
     const dim3 grid(static_cast<unsigned int>((S + kBq - 1) / kBq), static_cast<unsigned int>(BH));
-    complex_attn_abs_wmma_fwd_kernel<Z, kD><<<grid, 128, smem_bytes, stream>>>(q, k, v, out, S, scale, causal);
+    complex_attn_abs_wmma_fwd_kernel<Z, kMaxD, kMode><<<grid, 128, smem_bytes, stream>>>(
+        q, k, v, out, out_lse, S, D, scale, causal);
     const cudaError_t err = cudaGetLastError();
     return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "complex_attn_abs_wmma_fwd");
+}
+
+template <typename Z, int kMaxD, int kMode>
+inline int32_t launch_attn_abs_wmma_bwd(const Z* q, const Z* k, const Z* v,
+                                        const float* lse, const float* D_buf, const Z* grad_out,
+                                        float* dq_f32, Z* grad_k, Z* grad_v,
+                                        int64_t BH, int64_t S, int32_t D, float scale, int32_t causal,
+                                        cudaStream_t stream) noexcept {
+    using Tr = WmmaTraits<kMode>;
+    constexpr int kBq = 32;
+    constexpr int kBc = 32;
+    const int Dpad = D + Tr::kPad;
+    constexpr int kSldE = Tr::kSld;
+    constexpr int kSldF = 36;
+    const size_t float_bytes = static_cast<size_t>(2 * kBq * kSldF + 2 * kBq) * sizeof(float);
+    const size_t elem_bytes = static_cast<size_t>(4 * kBc * Dpad + 4 * kBq * Dpad + 3 * kBq * kSldE) * sizeof(typename Tr::StorageT);
+    const size_t smem_bytes = float_bytes + elem_bytes;
+    if (static_cast<int>(smem_bytes) > current_device_max_smem()) {
+        return cplx::internal::fail("attn_abs_bwd WMMA shared memory exceeds device opt-in limit for this D/mode");
+    }
+    if (smem_bytes > 48 * 1024) {
+        const cudaError_t attr_err = cudaFuncSetAttribute(
+            complex_attn_abs_wmma_bwd_kernel<Z, kMaxD, kMode>,
+            cudaFuncAttributeMaxDynamicSharedMemorySize,
+            static_cast<int>(smem_bytes));
+        if (attr_err != cudaSuccess) {
+            return cplx::internal::fail_cuda(attr_err, "complex_attn_abs_wmma_bwd_smem");
+        }
+    }
+    const dim3 grid(static_cast<unsigned int>((S + kBc - 1) / kBc), static_cast<unsigned int>(BH));
+    complex_attn_abs_wmma_bwd_kernel<Z, kMaxD, kMode><<<grid, 128, smem_bytes, stream>>>(
+        q, k, v, lse, D_buf, grad_out, dq_f32, grad_k, grad_v, S, D, scale, causal);
+    const cudaError_t err = cudaGetLastError();
+    return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "complex_attn_abs_wmma_bwd");
+}
+
+template <typename Z, int kMode>
+inline int32_t dispatch_wmma_fwd_D(int32_t D, const Z* q, const Z* k, const Z* v, Z* out, float* out_lse,
+                                   int64_t BH, int64_t S, float scale, int32_t causal, cudaStream_t stream) noexcept {
+    if (D <= 64) {
+        return launch_attn_abs_wmma_fwd<Z, 64, kMode>(q, k, v, out, out_lse, BH, S, D, scale, causal, stream);
+    }
+    return launch_attn_abs_wmma_fwd<Z, 128, kMode>(q, k, v, out, out_lse, BH, S, D, scale, causal, stream);
+}
+
+template <typename Z, int kMode>
+inline int32_t dispatch_wmma_bwd_D(int32_t D, const Z* q, const Z* k, const Z* v,
+                                   const float* lse, const float* D_buf, const Z* grad_out,
+                                   float* dq_f32, Z* grad_k, Z* grad_v,
+                                   int64_t BH, int64_t S, float scale, int32_t causal, cudaStream_t stream) noexcept {
+    if constexpr (kMode == 0) {
+        return launch_attn_abs_wmma_bwd<Z, 64, 0>(q, k, v, lse, D_buf, grad_out, dq_f32, grad_k, grad_v, BH, S, D, scale, causal, stream);
+    } else {
+        if (D <= 64) {
+            return launch_attn_abs_wmma_bwd<Z, 64, kMode>(q, k, v, lse, D_buf, grad_out, dq_f32, grad_k, grad_v, BH, S, D, scale, causal, stream);
+        }
+        return launch_attn_abs_wmma_bwd<Z, 128, kMode>(q, k, v, lse, D_buf, grad_out, dq_f32, grad_k, grad_v, BH, S, D, scale, causal, stream);
+    }
 }
 
 }  // namespace
 
 extern "C" {
 
-CPLX_API int32_t cplx_attn_abs_fwd(const cplx_tensor_desc_t* q,
-                                   const cplx_tensor_desc_t* k,
-                                   const cplx_tensor_desc_t* v,
-                                   const cplx_tensor_desc_t* out,
-                                   float scale,
-                                   int32_t causal,
-                                   void* stream_ptr) {
-    int64_t nq = 0, nk = 0, nv = 0, no = 0;
+CPLX_API int32_t cplx_attn_abs_fwd_lse(const cplx_tensor_desc_t* q,
+                                       const cplx_tensor_desc_t* k,
+                                       const cplx_tensor_desc_t* v,
+                                       const cplx_tensor_desc_t* out,
+                                       const cplx_tensor_desc_t* out_lse,
+                                       float scale,
+                                       int32_t flags,
+                                       void* stream_ptr) {
+    int64_t nq = 0, nk = 0, nv = 0, no = 0, nl = 0;
     if (!cplx::internal::validate_contiguous_tensor(q, "q", nq) ||
         !cplx::internal::validate_contiguous_tensor(k, "k", nk) ||
         !cplx::internal::validate_contiguous_tensor(v, "v", nv) ||
         !cplx::internal::validate_contiguous_tensor(out, "out", no)) return -1;
+    if (out_lse != nullptr) {
+        if (!cplx::internal::validate_contiguous_tensor(out_lse, "out_lse", nl)) return -1;
+        if (out_lse->dtype != CPLX_DTYPE_F32 || out_lse->ndim != 3 ||
+            out_lse->shape[0] != q->shape[0] || out_lse->shape[1] != q->shape[1] || out_lse->shape[2] != q->shape[2]) {
+            return cplx::internal::fail("out_lse must be [B, H, S] f32");
+        }
+    }
     if (q->ndim != 4 || !cplx::internal::same_shape(q, k) || !cplx::internal::same_shape(q, v) ||
         !cplx::internal::same_shape(q, out) || q->dtype != k->dtype || q->dtype != v->dtype || q->dtype != out->dtype) {
         return cplx::internal::fail("q, k, v, out must be 4D [B, H, S, D] matching shape and dtype");
@@ -1112,29 +1637,33 @@ CPLX_API int32_t cplx_attn_abs_fwd(const cplx_tensor_desc_t* q,
     }
     if (nq == 0) return 0;
     const int32_t D = static_cast<int32_t>(D64);
-    const int32_t is_causal = (causal & 1);
-    const bool use_wmma = (causal & 2) != 0;
+    const int32_t is_causal = (flags & 1);
+    const bool want_tf32 = (flags & 2) != 0;
+    const bool want_fp16 = (flags & 4) != 0;
+    const bool want_bf16 = (flags & 8) != 0;
+    const int sm = current_device_sm_major();
     const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
-    if (use_wmma && q->dtype != CPLX_DTYPE_CDOUBLE && (D % 16 == 0) && current_device_supports_tf32_wmma()) {
-        return dispatch_complex(q->dtype, [&](auto ztag) -> int32_t {
-            using Z = decltype(ztag);
-            const auto* qp = reinterpret_cast<const Z*>(q->data);
-            const auto* kp = reinterpret_cast<const Z*>(k->data);
-            const auto* vp = reinterpret_cast<const Z*>(v->data);
-            auto* op = reinterpret_cast<Z*>(out->data);
-            switch (D) {
-                case 16:  return launch_attn_abs_wmma<Z, 16>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                case 32:  return launch_attn_abs_wmma<Z, 32>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                case 48:  return launch_attn_abs_wmma<Z, 48>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                case 64:  return launch_attn_abs_wmma<Z, 64>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                case 80:  return launch_attn_abs_wmma<Z, 80>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                case 96:  return launch_attn_abs_wmma<Z, 96>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                case 112: return launch_attn_abs_wmma<Z, 112>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                case 128: return launch_attn_abs_wmma<Z, 128>(qp, kp, vp, op, BH, S, scale, is_causal, stream);
-                default: break;
-            }
-            return -1;
-        });
+    float* lse_ptr = out_lse ? reinterpret_cast<float*>(out_lse->data) : nullptr;
+
+    if (q->dtype != CPLX_DTYPE_CDOUBLE && (D % 16 == 0)) {
+        int mode = -1;
+        if (want_bf16 && sm >= 80) mode = 2;
+        else if (want_fp16 && sm >= 75) mode = 1;
+        else if (want_tf32 && sm >= 80) mode = 0;
+        else if (want_bf16 && sm >= 75) mode = 1;  // Turing fallback: BF16 -> FP16 WMMA
+
+        if (mode >= 0) {
+            return dispatch_wmma_complex(q->dtype, [&](auto ztag) -> int32_t {
+                using Z = decltype(ztag);
+                const auto* qp = reinterpret_cast<const Z*>(q->data);
+                const auto* kp = reinterpret_cast<const Z*>(k->data);
+                const auto* vp = reinterpret_cast<const Z*>(v->data);
+                auto* op = reinterpret_cast<Z*>(out->data);
+                if (mode == 2) return dispatch_wmma_fwd_D<Z, 2>(D, qp, kp, vp, op, lse_ptr, BH, S, scale, is_causal, stream);
+                if (mode == 1) return dispatch_wmma_fwd_D<Z, 1>(D, qp, kp, vp, op, lse_ptr, BH, S, scale, is_causal, stream);
+                return dispatch_wmma_fwd_D<Z, 0>(D, qp, kp, vp, op, lse_ptr, BH, S, scale, is_causal, stream);
+            });
+        }
     }
     const dim3 grid(static_cast<unsigned int>((S + 7) / 8), static_cast<unsigned int>(BH));
     const size_t smem_bytes = static_cast<size_t>(4 * 16 * D) * sizeof(float);
@@ -1143,10 +1672,123 @@ CPLX_API int32_t cplx_attn_abs_fwd(const cplx_tensor_desc_t* q,
         complex_attn_abs_fwd_kernel<Z><<<grid, 128, smem_bytes, stream>>>(
             reinterpret_cast<const Z*>(q->data), reinterpret_cast<const Z*>(k->data),
             reinterpret_cast<const Z*>(v->data), reinterpret_cast<Z*>(out->data),
-            S, D, scale, is_causal);
+            lse_ptr, S, D, scale, is_causal);
         const cudaError_t err = cudaGetLastError();
         return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "complex_attn_abs_fwd");
     });
+}
+
+CPLX_API int32_t cplx_attn_abs_fwd(const cplx_tensor_desc_t* q,
+                                   const cplx_tensor_desc_t* k,
+                                   const cplx_tensor_desc_t* v,
+                                   const cplx_tensor_desc_t* out,
+                                   float scale,
+                                   int32_t causal,
+                                   void* stream_ptr) {
+    return cplx_attn_abs_fwd_lse(q, k, v, out, nullptr, scale, causal, stream_ptr);
+}
+
+CPLX_API int32_t cplx_attn_abs_bwd(const cplx_tensor_desc_t* q,
+                                   const cplx_tensor_desc_t* k,
+                                   const cplx_tensor_desc_t* v,
+                                   const cplx_tensor_desc_t* out,
+                                   const cplx_tensor_desc_t* lse,
+                                   const cplx_tensor_desc_t* grad_out,
+                                   const cplx_tensor_desc_t* grad_q,
+                                   const cplx_tensor_desc_t* grad_k,
+                                   const cplx_tensor_desc_t* grad_v,
+                                   float scale,
+                                   int32_t flags,
+                                   void* stream_ptr) {
+    int64_t nq = 0, nk = 0, nv = 0, no = 0, nl = 0, ngo = 0;
+    if (!cplx::internal::validate_contiguous_tensor(q, "q", nq) ||
+        !cplx::internal::validate_contiguous_tensor(k, "k", nk) ||
+        !cplx::internal::validate_contiguous_tensor(v, "v", nv) ||
+        !cplx::internal::validate_contiguous_tensor(out, "out", no) ||
+        !cplx::internal::validate_contiguous_tensor(lse, "lse", nl) ||
+        !cplx::internal::validate_contiguous_tensor(grad_out, "grad_out", ngo)) return -1;
+    if (q->ndim != 4 || !cplx::internal::same_shape(q, k) || !cplx::internal::same_shape(q, v) ||
+        !cplx::internal::same_shape(q, out) || !cplx::internal::same_shape(q, grad_out) ||
+        q->dtype != k->dtype || q->dtype != v->dtype || q->dtype != out->dtype || q->dtype != grad_out->dtype ||
+        lse->dtype != CPLX_DTYPE_F32 || lse->ndim != 3 ||
+        lse->shape[0] != q->shape[0] || lse->shape[1] != q->shape[1] || lse->shape[2] != q->shape[2]) {
+        return cplx::internal::fail("attn_abs_bwd shape/dtype mismatch");
+    }
+    if (nq == 0) return 0;
+    const int64_t BH = q->shape[0] * q->shape[1];
+    const int64_t S = q->shape[2];
+    const int32_t D = static_cast<int32_t>(q->shape[3]);
+    if (D <= 0 || D > 128 || (D % 16) != 0 || q->dtype == CPLX_DTYPE_CDOUBLE) {
+        return cplx::internal::fail("attn_abs_bwd WMMA requires D multiple of 16 in [16, 128] and non-cdouble dtype");
+    }
+    const int sm = current_device_sm_major();
+    const int32_t is_causal = (flags & 1);
+    const bool want_fp16 = (flags & 4) != 0;
+    const bool want_bf16 = (flags & 8) != 0;
+    int mode = 0;
+    if (want_bf16 && sm >= 80) mode = 2;
+    else if (want_fp16 && sm >= 75) mode = 1;
+    else if (sm >= 80 && D <= 64) mode = 0;
+    else if (sm >= 75) mode = 1;  // D > 64 or Turing sm_75: use 2-byte FP16 WMMA SMEM
+    else return cplx::internal::fail("attn_abs_bwd WMMA requires sm_75+");
+
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    float* D_buf = nullptr;
+    cudaError_t err = cudaMallocAsync(&D_buf, static_cast<size_t>(BH * S) * sizeof(float), stream);
+    if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "attn_abs_bwd_alloc_D");
+
+    float* dq_f32 = nullptr;
+    const bool dq_is_cfloat = (grad_q != nullptr && grad_q->dtype == CPLX_DTYPE_CFLOAT);
+    if (grad_q != nullptr) {
+        if (dq_is_cfloat) {
+            dq_f32 = reinterpret_cast<float*>(grad_q->data);
+        } else {
+            err = cudaMallocAsync(&dq_f32, static_cast<size_t>(nq * 2) * sizeof(float), stream);
+            if (err != cudaSuccess) {
+                cudaFreeAsync(D_buf, stream);
+                return cplx::internal::fail_cuda(err, "attn_abs_bwd_alloc_dq");
+            }
+        }
+        cudaMemsetAsync(dq_f32, 0, static_cast<size_t>(nq * 2) * sizeof(float), stream);
+    }
+
+    const int32_t rc = dispatch_wmma_complex(q->dtype, [&](auto ztag) -> int32_t {
+        using Z = decltype(ztag);
+        const int64_t total_rows = BH * S;
+        const int warps_per_blk = 4;
+        const unsigned int d_blocks = static_cast<unsigned int>((total_rows + warps_per_blk - 1) / warps_per_blk);
+        complex_attn_abs_bwd_pre_D_kernel<Z><<<d_blocks, warps_per_blk * 32, 0, stream>>>(
+            reinterpret_cast<const Z*>(out->data), reinterpret_cast<const Z*>(grad_out->data),
+            D_buf, total_rows, D);
+        cudaError_t e2 = cudaGetLastError();
+        if (e2 != cudaSuccess) return cplx::internal::fail_cuda(e2, "attn_abs_bwd_pre_D");
+
+        const auto* qp = reinterpret_cast<const Z*>(q->data);
+        const auto* kp = reinterpret_cast<const Z*>(k->data);
+        const auto* vp = reinterpret_cast<const Z*>(v->data);
+        const auto* lp = reinterpret_cast<const float*>(lse->data);
+        const auto* dop = reinterpret_cast<const Z*>(grad_out->data);
+        auto* gkp = grad_k ? reinterpret_cast<Z*>(grad_k->data) : nullptr;
+        auto* gvp = grad_v ? reinterpret_cast<Z*>(grad_v->data) : nullptr;
+
+        int32_t r_bwd = 0;
+        if (mode == 2) r_bwd = dispatch_wmma_bwd_D<Z, 2>(D, qp, kp, vp, lp, D_buf, dop, dq_f32, gkp, gvp, BH, S, scale, is_causal, stream);
+        else if (mode == 1) r_bwd = dispatch_wmma_bwd_D<Z, 1>(D, qp, kp, vp, lp, D_buf, dop, dq_f32, gkp, gvp, BH, S, scale, is_causal, stream);
+        else r_bwd = dispatch_wmma_bwd_D<Z, 0>(D, qp, kp, vp, lp, D_buf, dop, dq_f32, gkp, gvp, BH, S, scale, is_causal, stream);
+        if (r_bwd != 0) return r_bwd;
+
+        if (grad_q != nullptr && !dq_is_cfloat) {
+            copy_f32_pairs_to_cplx_kernel<Z><<<grid_for(nq), 256, 0, stream>>>(
+                dq_f32, reinterpret_cast<Z*>(grad_q->data), nq);
+            e2 = cudaGetLastError();
+            if (e2 != cudaSuccess) return cplx::internal::fail_cuda(e2, "attn_abs_bwd_copy_dq");
+        }
+        return 0;
+    });
+
+    if (grad_q != nullptr && !dq_is_cfloat) cudaFreeAsync(dq_f32, stream);
+    cudaFreeAsync(D_buf, stream);
+    return rc;
 }
 
 CPLX_API int32_t cplx_cis(const cplx_tensor_desc_t* angles,

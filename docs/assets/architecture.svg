@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 430" width="920" height="430" role="img" aria-label="cplx and cplx_torch 3-layer architecture">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#1e293b"/>
+    </linearGradient>
+    <linearGradient id="cardPy" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#1d4ed8" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#0284c7" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="cardAbi" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7c3aed" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#6d28d9" stop-opacity="0.16"/>
+    </linearGradient>
+    <linearGradient id="cardOps" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#15803d" stop-opacity="0.30"/>
+      <stop offset="100%" stop-color="#047857" stop-opacity="0.18"/>
+    </linearGradient>
+    <linearGradient id="cardCpp" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#b45309" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#c2410c" stop-opacity="0.16"/>
+    </linearGradient>
+    <marker id="arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+    </marker>
+    <marker id="arrowAmber" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+  </defs>
+
+  <rect x="0" y="0" width="920" height="430" rx="14" fill="url(#bg)"/>
+  <text x="460" y="34" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="18" font-weight="700" fill="#f8fafc">Cuda_Complex — 3-Layer C++20 / CUDA / PyTorch Architecture</text>
+
+  <!-- Layer 3: Python cplx_torch -->
+  <rect x="30" y="54" width="640" height="80" rx="10" fill="url(#cardPy)" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="48" y="80" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#7dd3fc">Layer 3 — cplx_torch (Python 3.11+ / PyTorch)</text>
+  <text x="48" y="102" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" fill="#e2e8f0">CVNNs (BatchNorm, LayerNorm, RMSNorm, 3M Linear/Conv, WMMA abs_flash, LRU)</text>
+  <text x="48" y="122" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" fill="#cbd5e1">Spectral FNO · Wave Optics · VSA/HDC · Hyperbolic/Quat · MRI NUFFT · SAR · MIMO · Quantum · Audio</text>
+
+  <!-- CPU Fallback side box -->
+  <rect x="706" y="54" width="184" height="80" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="5,4"/>
+  <text x="798" y="82" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="14.5" font-weight="700" fill="#7dd3fc">CPU Fallback</text>
+  <text x="798" y="103" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12.5" fill="#cbd5e1">Pure PyTorch on CPU</text>
+  <text x="798" y="121" text-anchor="middle" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12.5" fill="#94a3b8">CPLX_CPU_ONLY=1</text>
+
+  <line x1="670" y1="94" x2="700" y2="94" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4,3" marker-end="url(#arrowAmber)" marker-start="url(#arrowAmber)"/>
+
+  <!-- Arrow 3 -> ABI -->
+  <line x1="350" y1="134" x2="350" y2="156" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Bridge: _cplx_dlpack -->
+  <rect x="30" y="160" width="860" height="58" rx="10" fill="url(#cardAbi)" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="48" y="185" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="15.5" font-weight="700" fill="#c4b5fd">Zero-Copy Bridge — _cplx_dlpack (Python 3.11+ Limited-ABI / abi3 C Extension)</text>
+  <text x="48" y="206" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" fill="#e2e8f0">DLPack Exchange (PyTorch &amp; CuPy) · No PyTorch C++ ABI or CUDA Minor-Version Lock-In · device.gpu_info()</text>
+
+  <!-- Arrow ABI -> 2 -->
+  <line x1="350" y1="218" x2="350" y2="240" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Layer 2: cplx_ops -->
+  <rect x="30" y="244" width="860" height="72" rx="10" fill="url(#cardOps)" stroke="#4ade80" stroke-width="1.5"/>
+  <text x="48" y="270" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#86efac">Layer 2 — cplx_ops (Shared CUDA Library: cplx_ops.dll / libcplx_ops.so)</text>
+  <text x="48" y="292" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" fill="#e2e8f0">Portable Multi-Arch Fatbin (sm_75, 80, 86, 89, 90, 100, 120) + compute_120 PTX Forward Compatibility</text>
+  <text x="48" y="309" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12.5" fill="#cbd5e1">Fused Pointwise · Trabelsi 2x2 Whitening · WMMA Flash Modulus · Parallel Scan · 2D/3D NUFFT · SAR · Cholesky · Quantum</text>
+
+  <!-- Arrow 2 -> 1 -->
+  <line x1="350" y1="316" x2="350" y2="338" stroke="#94a3b8" stroke-width="2" marker-end="url(#arrow)"/>
+
+  <!-- Layer 1: cplx headers -->
+  <rect x="30" y="342" width="860" height="68" rx="10" fill="url(#cardCpp)" stroke="#fb923c" stroke-width="1.5"/>
+  <text x="48" y="368" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="16" font-weight="700" fill="#fdba74">Layer 1 — cplx (Header-Only C++20 / CUDA: include/cplx/*.hpp)</text>
+  <text x="48" y="390" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="13.5" fill="#e2e8f0">Strict C99 Annex G Math (35 ops × f16/bf16/f32/f64) · Pure-FP32 df32 pow · Opt-in cplx::fast · Pure Host C++20</text>
+  <text x="48" y="406" font-family="Segoe UI, Inter, Arial, sans-serif" font-size="12.5" fill="#cbd5e1">Hypercomplex Algebras (Quaternion, Dual, Split) · Complex/Hyperbolic Geometry · RAII Runtime &amp; Dynamic cuBLAS/cuFFT</text>
+</svg>

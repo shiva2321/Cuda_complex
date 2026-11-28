@@ -602,6 +602,67 @@ def nufft2d_spread(vals: torch.Tensor, traj_yx: torch.Tensor, grid_size: tuple[i
     return _from_c(out, od, bf)
 
 
+def nufft3d_interp(grid: torch.Tensor, traj_zyx: torch.Tensor, width_j: int, beta: float) -> torch.Tensor:
+    gc, od, bf = _to_c(grid)
+    Dg, Hg, Wg = gc.shape[-3], gc.shape[-2], gc.shape[-1]
+    g4 = gc.reshape(-1, Dg, Hg, Wg)
+    B = g4.shape[0]
+    tz, ty, tx = traj_zyx[:, 0].float(), traj_zyx[:, 1].float(), traj_zyx[:, 2].float()
+    half_j = 0.5 * float(width_j)
+    inv_i0 = 1.0 / float(torch.special.i0(torch.tensor(float(beta), dtype=torch.float64)).item())
+    z0 = torch.ceil(tz - half_j).long()
+    y0 = torch.ceil(ty - half_j).long()
+    x0 = torch.ceil(tx - half_j).long()
+    acc = torch.zeros((B, traj_zyx.shape[0]), dtype=g4.dtype, device=g4.device)
+    for dz in range(width_j):
+        zi = z0 + dz
+        wz = _kb_val(zi.float() - tz, half_j, beta, inv_i0)
+        zm = torch.remainder(zi, Dg)
+        for dy in range(width_j):
+            yi = y0 + dy
+            wzy = wz * _kb_val(yi.float() - ty, half_j, beta, inv_i0)
+            ym = torch.remainder(yi, Hg)
+            for dx in range(width_j):
+                xi = x0 + dx
+                w = wzy * _kb_val(xi.float() - tx, half_j, beta, inv_i0)
+                xm = torch.remainder(xi, Wg)
+                acc = acc + g4[:, zm, ym, xm] * w.unsqueeze(0)
+    return _from_c(acc.reshape(*gc.shape[:-3], traj_zyx.shape[0]), od, bf)
+
+
+def nufft3d_spread(vals: torch.Tensor, traj_zyx: torch.Tensor, grid_size: tuple[int, int, int], width_j: int, beta: float) -> torch.Tensor:
+    vc, od, bf = _to_c(vals)
+    Dg, Hg, Wg = int(grid_size[0]), int(grid_size[1]), int(grid_size[2])
+    M = traj_zyx.shape[0]
+    v2 = vc.reshape(-1, M)
+    B = v2.shape[0]
+    tz, ty, tx = traj_zyx[:, 0].float(), traj_zyx[:, 1].float(), traj_zyx[:, 2].float()
+    half_j = 0.5 * float(width_j)
+    inv_i0 = 1.0 / float(torch.special.i0(torch.tensor(float(beta), dtype=torch.float64)).item())
+    z0 = torch.ceil(tz - half_j).long()
+    y0 = torch.ceil(ty - half_j).long()
+    x0 = torch.ceil(tx - half_j).long()
+    out_r = torch.zeros((B, Dg * Hg * Wg), dtype=v2.real.dtype, device=v2.device)
+    out_i = torch.zeros((B, Dg * Hg * Wg), dtype=v2.imag.dtype, device=v2.device)
+    for dz in range(width_j):
+        zi = z0 + dz
+        wz = _kb_val(zi.float() - tz, half_j, beta, inv_i0)
+        zm = torch.remainder(zi, Dg)
+        for dy in range(width_j):
+            yi = y0 + dy
+            wzy = wz * _kb_val(yi.float() - ty, half_j, beta, inv_i0)
+            ym = torch.remainder(yi, Hg)
+            for dx in range(width_j):
+                xi = x0 + dx
+                w = (wzy * _kb_val(xi.float() - tx, half_j, beta, inv_i0)).unsqueeze(0)
+                xm = torch.remainder(xi, Wg)
+                flat = ((zm * Hg + ym) * Wg + xm).unsqueeze(0).expand(B, M)
+                out_r.scatter_add_(1, flat, v2.real * w)
+                out_i.scatter_add_(1, flat, v2.imag * w)
+    out = torch.complex(out_r, out_i).reshape(*vc.shape[:-1], Dg, Hg, Wg)
+    return _from_c(out, od, bf)
+
+
 def sar_backprojection_2d(
     pixels: torch.Tensor, ant_pos: torch.Tensor, range_profiles: torch.Tensor,
     r0: float, dr: float, center_freq_hz: float, c: float = 299792458.0,
