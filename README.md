@@ -1,48 +1,157 @@
-# `cplx`, `cplx_ops`, and `cplx_torch`: C++20/CUDA Complex Math & GPU PyTorch Primitives
+<div align="center">
 
-This repository contains three integrated layers:
-1. **`cplx` (`include/cplx/*.hpp`):** Header-only C++20 complex arithmetic, C99 Annex G transcendental math (`__half` / `__nv_bfloat16` / `float` / `double`), hypercomplex algebras (`split_complex`, `dual_complex`, `quaternion`, `dual_quaternion`), complex/hyperbolic geometry, RAII CUDA runtime & dynamic `cuBLAS`/`cuFFT` wrappers (`<cplx/linalg.hpp>`), and pure C++20 host execution (without requiring CUDA headers).
-2. **`cplx_ops` (`src/*.cu`, `<cplx/c_api.h>`, `<cplx/ops.hpp>`):** Compiled CUDA shared library (`cplx_ops.dll` / `libcplx_ops.so`) built with portable multi-architecture fatbins + PTX forward compatibility (`sm_75;80;86;89;90;100;120` + `compute_120` PTX via `CPLX_ARCHS=portable`), implementing fused CVNN, normalization, WMMA Tensor-Core Flash modulus attention, parallel diagonal scan, MRI NUFFT, SAR radar, MIMO/RF DPD, VSA, quantum, and audio kernels.
-3. **`cplx_torch` (`python/cplx_torch/`, `pyproject.toml`):** Standard `pip install` PyTorch package backed by a Limited-ABI (`abi3`, Python 3.11+) DLPack C bridge (`_cplx_dlpack`) with automatic CPU fallback when tensors reside on CPU or no CUDA toolkit is installed, exposing `17` modules including runtime GPU capability queries (`device.gpu_info()`), complex neural networks, transformers/LRUs, FNO spectral ops, wave optics, VSA/HDC, hyperbolic/quaternion geometry, MagNet GNNs, MRI NUFFT, radar, wireless/RF, quantum statevectors, and speech/audio filtering.
+# `cplx` & `cplx_torch`
 
-> [!NOTE]
-> All evidence claims are tracked in [`docs/CLAIMS.md`](docs/CLAIMS.md). CUDA Compute Sanitizer (`memcheck`/`initcheck`/`synccheck`/`racecheck`) remains `UNAUDITED` on this Windows WDDM host (requires Administrator `EnableDebuggerInterface.bat`), while [`tests/unit/test_guard_zones.cu`](tests/unit/test_guard_zones.cu) exercises `35,736` device guard-zone canary and 4-stream concurrency assertions (`IMPLEMENTED`). Multi-architecture SASS/PTX execution outside `sm_86` is compile/link-verified only (`UNAUDITED` on non-`sm_86` physical GPUs).
+**Strict C99 Annex G Complex Math for C++20/CUDA, Fused GPU Kernels, and a Full Complex-Valued PyTorch Stack**
+
+[![C++20 / CUDA 20](https://img.shields.io/badge/C%2B%2B20%20%2F%20CUDA-20-76B900?style=flat-square&logo=nvidia&logoColor=white)](include/cplx/complex.hpp)
+[![Python 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20Limited--ABI-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
+[![Architectures](https://img.shields.io/badge/CUDA%20Archs-sm__75%E2%80%93sm__120%20%2B%20PTX-0A7EA4?style=flat-square)](CMakeLists.txt)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20CPU-4C566A?style=flat-square)](docs/setup.md)
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue?style=flat-square)](LICENSE)
+
+[Architecture](#architecture) •
+[Why `cplx`?](#why-cplx--cplx_torch) •
+[Benchmarks](#headline-benchmarks-rtx-3060) •
+[Quick Start](#quick-start) •
+[Module Map](#module-map) •
+[Verification](#verification--honest-limitations) •
+[Docs](#documentation)
+
+</div>
+
+---
+
+Complex arithmetic on GPUs is surprisingly fragile: standard CUDA headers silently return `NaN`/`Inf` on representable inputs or omit `fp16`/`bf16` transcendentals, while PyTorch CUDA raises `NotImplementedError` or `RuntimeError` across core complex layers (`BatchNorm2d`, `LayerNorm`, `GroupNorm`, `Softmax`, `MaxPool2d`, `AvgPool2d`, `GELU`, `ComplexHalf` `Linear`, and `SDPA`).
+
+**`Cuda_Complex`** addresses both ends of the stack in one cohesive repository — from bit-accurate scalar C++20/CUDA headers with **`0` Annex G mismatches** (`OBSERVED` on `sm_86`) up to **`pip install`-able PyTorch CUDA & CPU modules** backed by zero-copy DLPack kernels.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph PY["Layer 3: cplx_torch (Python 3.11+ / PyTorch)"]
+        NN["CVNN & Sequence Ops: BatchNorm, LayerNorm, RMSNorm, 3M Linear/Conv, WMMA abs_flash, LRU Scan"]
+        DOM["17 Domain Modules: Spectral FNO, Wave Optics, VSA/HDC, Hyperbolic/Quat, MRI NUFFT, SAR, MIMO/RF, Quantum, Audio"]
+        DEV["Runtime Dispatch & Portability: device.gpu_info(), Turing sm_75 BF16 Guard, Pure-PyTorch CPU Fallback"]
+    end
+
+    subgraph ABI["Zero-Copy Limited-ABI Bridge (_cplx_dlpack)"]
+        DLP["abi3 C Extension (Python 3.11+) via DLPack — No PyTorch C++ ABI / CUDA Version Lock-In"]
+    end
+
+    subgraph OPS["Layer 2: cplx_ops (Shared CUDA Library)"]
+        KERN["cplx_ops.dll / libcplx_ops.so — Portable Fatbin sm_75-sm_120 + compute_120 PTX"]
+    end
+
+    subgraph CPP["Layer 1: cplx (Header-Only C++20 / CUDA)"]
+        MATH["Annex G Core Math (35 ops x f16/bf16/f32/f64), Pure-FP32 df32 pow, cplx::fast, Algebras, Geometry, linalg"]
+    end
+
+    PY --> ABI --> OPS --> CPP
+    DEV -. "CPU tensors / CPLX_CPU_ONLY=1" .-> PY
+```
+
+| Layer | Deliverable | Key Design Choices |
+|---|---|---|
+| **1. `cplx`** | [`include/cplx/*.hpp`](include/cplx/) | Header-only C++20/CUDA; works in pure host C++20 without CUDA headers; rejects `-ffast-math` / `/fp:fast` on host builds; `0` PTXAS register spills across all `38` probed kernels (`sm_86`). |
+| **2. `cplx_ops`** | [`src/*.cu`](src/), [`<cplx/c_api.h>`](include/cplx/c_api.h), [`<cplx/ops.hpp>`](include/cplx/ops.hpp) | Compiled C-ABI CUDA shared library (`CPLX_ARCHS=portable` emits `sm_75;80;86;89;90;100;120` SASS + `compute_120` PTX). |
+| **3. `cplx_torch`** | [`python/cplx_torch/`](python/cplx_torch/), [`pyproject.toml`](pyproject.toml) | Standard `pip install` package; Python 3.11+ `abi3` DLPack bridge requires **no PyTorch C++ headers** and survives PyTorch/CUDA minor updates; automatic pure-PyTorch CPU fallback. |
 
 ---
 
 ## Why `cplx` & `cplx_torch`?
 
-### 1. Scalar Accuracy & Throughput vs Vendor C++ Complex Headers (`sm_86`, CUDA `13.5`)
-Baseline evaluation ([`docs/baseline/scorecard.md`](docs/baseline/scorecard.md), [`docs/baseline/findings.md`](docs/baseline/findings.md)) measured Annex G conformance and range errors on NVIDIA GeForce RTX 3060:
-- `cuComplex` and `thrust::complex` produce `NaN`/`Inf` errors on `mul`, `div`, `abs`, and `pow` (`656` Annex G mismatches per dtype on `mul`, `640` on `div`, `4` on `abs`, plus `thrust::pow`/`pow_real`/`norm`/`log`).
-- `cuda::std::complex` (CCCL 3.5) produces `64` mismatches on `mul`, `56` on `div`, `833` on `polar`, `117`/`336` on `pow`/`pow_real`, `6` on `tan`/`tanh`, `2` on `acosh`, up to `1004.44 u` error on `exp(double)`, and lacks `__half`/`__nv_bfloat16` transcendental support.
-- `cplx` achieves **`0` Annex G special-value mismatches** across all `35` functions × `4` dtypes (`OBSERVED` on `RTX 3060`), compiles cleanly under MSVC `/W4 /WX` and GCC/Clang `-Wall -Wextra -Werror`, rejects `-ffast-math` / `/fp:fast` on host builds, and exposes opt-in [`<cplx/fast.hpp>`](include/cplx/fast.hpp) (`1.30x–18.54x` in [`docs/cost_table.md`](docs/cost_table.md)).
-- **Pure-FP32 double-float `cplx::pow` (`f16`, `bf16`, `f32`):** Default IEEE-safe `cplx::pow` for 16-bit and 32-bit types computes in pure-FP32 double-float (`df32`, zero hardware FP64), achieving `0` Annex G mismatches and `max_err_u <= 1.763 u` across `2B` `f32` samples (`<= 1.997 u` on `f16`, `<= 1.0 u` on `bf16`) at **`0.3265 ns/op`** (Windows [`bench_ops_rtx3060.json`](reports/bench/bench_ops_rtx3060.json)) / **`0.3454 ns/op`** (WSL [`baseline.json`](reports/bench/baseline.json)) — a **`6.67x–7.06x` speedup** over the earlier FP64 intermediate path (`2.3036 ns/op`). It remains `8.68x–9.42x` slower than `cudastd` (`0.0376` / `0.0367 ns/op`) due to Annex G corner handling and `47`-bit reduction; opt-in `cplx::fast::pow(cfloat)` runs at `0.0192` / `0.0238 ns/op` (`1.54x–1.96x` faster than `cudastd`).
+### 1. Scalar Accuracy vs Vendor C++ Complex Headers (`sm_86`, CUDA `13.5`)
 
-### 2. PyTorch `2.15.0+cu132` CUDA Gaps & Consumer-Hardware Results (`RTX 3060`)
-On PyTorch `2.15.0+cu132` CUDA (`Python 3.12.10`):
-- **Unsupported in PyTorch CUDA:** `max_pool2d`, `avg_pool2d`, `group_norm`, `layer_norm`, `softmax`, `gelu`, `ComplexHalf` `F.linear`, `sdpa` (`NotImplementedError`), `nn.BatchNorm2d` (cuDNN `RuntimeError`), and `torch.compile` on Windows (`TritonMissing` + PyTorch warning: *"Torchinductor does not support code generation for complex operators. Performance may be worse than eager."*).
-- **Verified wins (`OBSERVED`, [`docs/benchmarks.md`](docs/benchmarks.md)):**
-  - `3.30x–7.53x` on complex activations (`ModReLU`, `Cardioid`, `zReLU`, `split_GELU`)
-  - `4.09x–32.72x` on exact `2x2` Trabelsi `BatchNorm2d`/`LayerNorm`/`RMSNorm`/`GroupNorm` vs `complextorch`/`complexPyTorch`/`torchcvnn`
-  - `1.19x` (`3m_f32` IEEE FP32) to **`3.48x`** (`3m_fp16` Tensor Core) on `ComplexLinear` (`2048x2048`) vs PyTorch IEEE `FP32`
-  - `2.24x–2.45x` (`3m_bf16`/`3m_fp16` `Conv2d`) vs `complextorch.gauss` / PyTorch
-  - `1.66x–2.11x` on Flash real-score attention (`score_mode="real"`) vs eager / `complextorch`
-  - **`1.05x–1.13x` (non-causal) / `2.20x–2.86x` (causal)** on WMMA Tensor-Core Flash modulus attention (`score_mode="abs_flash"`) vs chunked cuBLAS `abs` (`6.13x–15.58x` faster than `abs_simt`) with **`O(1)` VRAM**
-  - `21.00x` on `ComplexLRUBlock` vs `complextorch.MambaBlock` (`48.14x` on `diag_scan` vs eager loop)
-  - `3.51x–13.70x` on 2D NUFFT vs `torchkbnufft` with lower DFT error (`7.44e-6` vs `7.15e-4` at `J=6`)
-  - `2.79x`/`4.01x` on FHRR cosine similarity vs `torchhd`, and `2.16x–52.38x` across SAR, RF DPD, MIMO, Wave, Geometry, and Quantum kernels.
-- **Explicit non-wins / caveats (`OBSERVED`):**
-  - `score_mode="abs_simt"` (exact FP32 SIMT fallback, `O(1)` VRAM) is `~5.6x–5.8x` slower than chunked Tensor Core `abs` (use `score_mode="abs_flash"` on `sm_80+` instead).
-  - `ComplexSpectralConv2d` in FP32 (`1.06x`) and `3m_bf16` with FP32 FFT (`0.99x`) is cuFFT-bound; enabling `precision="3m_fp16", fft_fp16=True` on power-of-2 grids yields `1.19x`.
-  - `vsa.fhrr_multibind` (`0.93x` at `128x16x10k`) is ~7% slower than PyTorch `torch.prod` on GDDR6 bandwidth-saturated tensors.
-  - `ComplexLinear(..., precision="3m_fp16_fast")` matches `3m_fp16` mean latency on RTX 3060 (`2.821 ms` vs `2.809 ms`, median `2.637 ms` vs `2.847 ms`) because consumer GeForce stock drivers govern FP16-accumulate uplift by shape/architecture.
+Measured across `35` functions × `4` dtypes (`f16`, `bf16`, `f32`, `f64`) in [`docs/baseline/scorecard.md`](docs/baseline/scorecard.md) and [`docs/baseline/findings.md`](docs/baseline/findings.md):
+
+| Library | Annex G Special Mismatches | Known Failure Modes (`OBSERVED` on `RTX 3060`) | `f16` / `bf16` Transcendentals |
+|---|---|---|---|
+| **`cuComplex`** | `656` (`mul`), `640` (`div`), `4` (`abs`) | Naive `ac - bd` & `hypot` overflow/underflow to `NaN`/`Inf` | None |
+| **`thrust::complex`** | `656` (`mul`), `640` (`div`), `4` (`abs`), plus `pow`/`log`/`norm` | Missing overflow recovery & subnormal `norm` underflow (`1e7 u`) | None |
+| **`cuda::std::complex`** (CCCL 3.5) | `64` (`mul`), `56` (`div`), `833` (`polar`), `117`/`336` (`pow`), `6` (`tan`/`tanh`), `2` (`acosh`) | Up to `1004.44 u` error on `exp(double)`; `div` `Inf` on representable quotients | None |
+| **`cplx` (this repo)** | **`0` across all `35` ops × `4` dtypes** | Pure-FP32 `df32` `pow` (`max_err_u <= 1.763 u` across `2B` `f32` samples); opt-in [`<cplx/fast.hpp>`](include/cplx/fast.hpp) for finite-domain speed | **Full (`chalf`, `cbf16`)** |
+
+### 2. Closing PyTorch `2.15.0+cu132` CUDA Complex Gaps
+
+Audited directly on PyTorch `2.15.0+cu132` (`Python 3.12.10`, [`docs/benchmarks.md`](docs/benchmarks.md)):
+- **Unsupported in PyTorch CUDA:** `F.max_pool2d`, `F.avg_pool2d`, `F.group_norm`, `F.layer_norm`, `F.softmax`, `F.gelu`, `F.linear` (`complex32`), `F.scaled_dot_product_attention` (`NotImplementedError`), `nn.BatchNorm2d` (cuDNN `RuntimeError`), and `torch.compile` on Windows (`TritonMissing` + TorchInductor warning that complex codegen is unsupported).
+- **Competitor correctness bugs caught during parity auditing:** `torchcvnn 0.10.0` (`LayerNorm`/`RMSNorm` reduce across samples instead of features; `MaxPool2d` mis-indexes batch/channel planes), `complexPyTorch 0.4` (double-bias bug in `ComplexLinear`/`ComplexConv2d`; `ComplexAvgPool2d` and `ComplexDropout` crash on GPU), and `complextorch 2.1.1` (`CVSoftMax` splits Re/Im independently). Non-comparable variants are explicitly tagged in [`docs/benchmarks.md`](docs/benchmarks.md).
+
+---
+
+## Headline Benchmarks (`RTX 3060`)
+
+All timings below are `OBSERVED` on `NVIDIA GeForce RTX 3060` 12 GB (`sm_86`), PyTorch `2.15.0+cu132`, `warmup=5`, `reps=20`, `seed=20261127` ([`reports/bench/`](reports/bench/)). Full tables with ±95% CIs and parity checks live in [`docs/benchmarks.md`](docs/benchmarks.md) and [`docs/cost_table.md`](docs/cost_table.md).
+
+### Selected Wins (`cplx_torch` vs PyTorch Eager & External Complex Libraries)
+
+| Category | Operation (Shape) | `cplx_torch` | Baseline / Competitor | Speedup |
+|---|---|---:|---|---:|
+| **Activations** | `ModReLU` (`8M` `cfloat` fwd) | `0.426 ms` | `complextorch` `2.287 ms` / PyTorch `2.936 ms` / `torchcvnn` `3.204 ms` | **`5.37x–7.53x`** |
+| **Normalization** | `BatchNorm2d` train (`16×64×128×128`, exact `2×2` Trabelsi) | `2.691 ms` | `complextorch` `14.697 ms` / `complexPyTorch` `20.439 ms` / `torchcvnn` `88.064 ms` | **`5.46x–32.72x`** |
+| **Normalization** | `LayerNorm` (`64×512×256` fwd) | `0.651 ms` | `complextorch` `7.209 ms` (`max_abs_diff = 1.91e-6`) | **`11.08x`** |
+| **Linear** | `ComplexLinear` (`2048×2048`: `3m_f32` / `3m_fp16`) | `8.239 ms` / `2.809 ms` | PyTorch IEEE FP32 `9.768 ms` (`rel_l2`: `1.39e-6` / `5.13e-4`) | **`1.19x` / `3.48x`** |
+| **Conv2d** | `ComplexConv2d` (`32×64×64×64, k=3`, `3m_fp16`) | `2.709 ms` | `complextorch.gauss` `6.303 ms` / PyTorch `6.639 ms` (`rel_l2 = 2.93e-4`) | **`2.33x–2.45x`** |
+| **Attention** | `complex_attention` `real` Flash SDPA (`4×8×2048×64`) | `19.410 ms` | PyTorch eager `33.834 ms` / `complextorch` `41.026 ms` | **`1.74x–2.11x`** |
+| **Attention** | `complex_attention` `abs_flash` WMMA (`4×8×2048×64`, `O(1)` VRAM) | `32.058 ms` (`13.017 ms` causal) | Chunked cuBLAS `abs` `36.091 ms` (`abs_simt` `202.789 ms`) | **`1.13x` / `2.77x` causal** |
+| **Sequence / SSM** | `diag_scan` & `ComplexLRUBlock` (`32×512×256`) | `0.342 ms` / `4.129 ms` | Eager loop `16.477 ms` / `complextorch.MambaBlock` `86.720 ms` | **`48.14x` / `21.00x`** |
+| **MRI NUFFT** | `KbNufft2d` fwd `J=6` (`1×8×256×256, M=65536`) | `2.493 ms` | `torchkbnufft` table `11.555 ms` / spmat `34.157 ms` (`rel_l2`: `7.44e-6` vs `7.15e-4`) | **`4.64x–13.70x`** |
+| **VSA / HDC** | `fhrr_cosine_similarity` (`Q=256, N=4096, D=10k`, `fp32`/`bf16`) | `6.943 ms` / `4.823 ms` | `torchhd` `19.361 ms` (`diff`: `2.01e-7` / `2.66e-4`) | **`2.79x` / `4.01x`** |
+| **Domain Kernels** | RF Memory Poly / SAR Backprojection / Quat Mul / Pauli Exp / Poincare Dist | `0.112–0.608 ms` | PyTorch eager baselines (`0.588–16.507 ms`) | **`7.32x–52.38x`** |
+| **C++ Scalar** | `cplx::pow(cfloat)` pure-FP32 `df32` (Win / WSL) | `0.3265` / `0.3454 ns/op` | Prior FP64-intermediate `cplx::pow` (`2.3036 ns/op`) | **`6.67x–7.06x` speedup** |
+
+### Honest Trade-Offs & Non-Wins
+
+> [!IMPORTANT]
+> Not every path beats PyTorch or `cuda::std::complex`. Choose modes accordingly:
+> - **Default `cplx::pow(cfloat)` (`0.3265–0.3454 ns/op`):** Still `8.68x–9.42x` slower than `cuda::std::pow` (`0.0367–0.0376 ns/op`) due to Annex G corner handling and `47`-bit reduction; use opt-in `cplx::fast::pow` (`0.0192–0.0238 ns/op`, `1.54x–1.96x` faster than `cudastd`) on finite domains.
+> - **`score_mode="abs_simt"`:** `~5.6x–5.8x` slower than chunked cuBLAS `abs` (exact FP32 SIMT fallback); use `score_mode="abs_flash"` on `sm_80+` for WMMA Tensor Cores + `O(1)` VRAM.
+> - **`ComplexSpectralConv2d`:** FP32 (`1.06x`) and `3m_bf16` with FP32 FFT (`0.99x`) are cuFFT-bound; `precision="3m_fp16", fft_fp16=True` recovers `1.19x` on power-of-2 grids.
+> - **`vsa.fhrr_multibind`:** `0.93x` (~7% slower than `torch.prod`) at `128×16×10k` on GDDR6 bandwidth-saturated inputs.
+> - **`ComplexLinear` `native` & `3m_fp16_fast`:** `native` ties PyTorch (`9.871` vs `9.768 ms`), and `3m_fp16_fast` matches `3m_fp16` mean on RTX 3060 (`2.821` vs `2.809 ms`; median `2.637` vs `2.847 ms`).
 
 ---
 
 ## Quick Start
 
-### C++20 / CUDA
+### Python (`cplx_torch`) — `pip install`
+
+```bash
+# Windows or Linux: builds portable multi-arch cplx_ops + Limited-ABI _cplx_dlpack
+pip install --no-build-isolation --no-deps -e .
+
+# Optional: build for a single local SM architecture for faster compilation
+CPLX_ARCHS=86 pip install --no-build-isolation --no-deps -e .
+
+# CPU-only install (no CUDA toolkit required; automatic pure-PyTorch fallback)
+CPLX_CPU_ONLY=1 pip install --no-build-isolation --no-deps -e .
+```
+
+```python
+import torch
+import cplx_torch as ct
+
+# Inspect active GPU SM capability, Tensor Core support, and loaded native library
+print(ct.gpu_info())
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+x = torch.randn(16, 64, 128, 128, dtype=torch.cfloat, device=device)
+
+bn = ct.ComplexBatchNorm2d(64).to(device)
+conv = ct.ComplexConv2d(64, 64, 3, padding=1, precision="3m_fp16").to(device)
+y = ct.cardioid(conv(bn(x)))
+
+# O(1)-VRAM WMMA Flash Modulus Attention (automatic SIMT fallback on sm_75 / CPU)
+q = k = v = torch.randn(4, 8, 512, 64, dtype=torch.cfloat, device=device)
+attn_out = ct.complex_attention(q, k, v, score_mode="abs_flash", causal=True)
+```
+
+### C++20 / CUDA (`cplx` & `cplx_ops`)
+
 ```cpp
 #include <cplx/complex.hpp>
 #include <cplx/fast.hpp>     // optional: finite-domain accelerated f32 math
@@ -59,52 +168,64 @@ __global__ void example(const cplx::cfloat* in, cplx::cfloat* out, int n) {
 }
 ```
 
-CMake (`CMake >= 3.28`, C++20 / CUDA 20; defaults to `-DCPLX_ARCHS=portable` multi-arch fatbin + PTX):
 ```cmake
-add_subdirectory(cuda_complex)
-target_link_libraries(my_target PRIVATE cplx::cplx cplx::ops) # omit cplx::ops if header-only
+# CMake >= 3.28, C++20 / CUDA 20 (defaults to -DCPLX_ARCHS=portable)
+add_subdirectory(Cuda_Complex)
+target_link_libraries(my_target PRIVATE cplx::cplx cplx::ops) # omit cplx::ops for header-only
 ```
 
-Pure host C++20 compilation (no CUDA toolkit required):
 ```bash
+# Pure host C++20 without any CUDA toolkit installed
 g++ -std=c++20 -O2 -Iinclude my_app.cpp -o my_app
-```
-
-### Python `cplx_torch` (`pip install`)
-```bash
-# Editable install (builds portable multi-arch cplx_ops + Limited-ABI _cplx_dlpack automatically)
-pip install --no-build-isolation -e .
-
-# CPU-only install (no CUDA toolkit required; pure-PyTorch fallback runs on CPU)
-CPLX_CPU_ONLY=1 pip install --no-build-isolation -e .
-```
-```python
-import torch
-import cplx_torch as ct
-
-print(ct.gpu_info())  # SM capability, BF16/WMMA support, loaded native backend
-
-device = "cuda" if torch.cuda.is_available() else "cpu"
-x = torch.randn(16, 64, 128, 128, dtype=torch.cfloat, device=device)
-bn = ct.ComplexBatchNorm2d(64).to(device)
-conv = ct.ComplexConv2d(64, 64, 3, padding=1, precision="3m_fp16").to(device)
-y = ct.cardioid(conv(bn(x)))
 ```
 
 ---
 
-## Documentation Index
+## Module Map
 
-- [`docs/api.md`](docs/api.md) — Complete C++ (`<cplx/*>`) and Python (`cplx_torch.*`) API reference
-- [`docs/benchmarks.md`](docs/benchmarks.md) — RTX 3060 PyTorch `2.15.0+cu132`, external CVNN/domain competitor benchmarks, and slowdowns
-- [`docs/CLAIMS.md`](docs/CLAIMS.md) — Claim ledger (`IMPLEMENTED` / `OBSERVED` / `REFUTED` / `UNAUDITED`)
-- [`docs/setup.md`](docs/setup.md) — Windows, Linux/WSL2 CUDA `13.5`, `pip install`, portable multi-arch, and CPU-only setup
-- [`docs/how-to-verify.md`](docs/how-to-verify.md) — CTest (`25/25`), host C++20, Python `pytest` (`34` tests), benchmark, harness (`126` tests), and sanitizer commands
-- [`docs/done-checklist.md`](docs/done-checklist.md) — Verified checks, known caveats, and unverified/blocked items
-- [`docs/numerics.md`](docs/numerics.md) — Scalar precision promotion, round-to-odd, pure-FP32 `df32` `pow`, Baudin-Smith/Kahan/Hull algorithms, flag tradeoffs
-- [`docs/accuracy/final_full.md`](docs/accuracy/final_full.md) — Full sampled scalar accuracy report (`200k` `f16/bf16/f64`, `100M` `f32` per region)
-- [`docs/known_deviations.md`](docs/known_deviations.md) — Documented subnormal / `normwise_error_u` bounds
-- [`docs/flags.md`](docs/flags.md) — Compiler flag sensitivity (`default`, `--fmad=false`, `--ftz=true`, `--use_fast_math`)
-- [`docs/resources.md`](docs/resources.md) — PTXAS register usage and stack/spill report (`sm_86`, `0` spills across all `38` kernels)
-- [`docs/cost_table.md`](docs/cost_table.md) — Scalar C++ micro-benchmark table ([`reports/bench/baseline.json`](reports/bench/baseline.json))
-- [`docs/PRODUCTION_PLAN.md`](docs/PRODUCTION_PLAN.md) — End-to-end production-readiness engineering checklist
+| Area | C++ Headers (`include/cplx/`) | Python Modules (`cplx_torch.*`) |
+|---|---|---|
+| **Core Math & Types** | `complex.hpp`, `type.hpp`, `arith.hpp`, `parts.hpp`, `classify.hpp`, `expfam.hpp`, `trig.hpp`, `fast.hpp`, `interop.hpp` | `device` (`gpu_info`, SM guards), `_loader`, `_cpu_fallback` |
+| **CVNN Core** | `c_api.h`, `ops.hpp`, `tensor.hpp`, `runtime.hpp`, `linalg.hpp` | `functional`, `nn` (`ComplexLinear`, `ComplexConv{1,2}d`, `ComplexBatchNorm{1,2}d`, `LayerNorm`, `RMSNorm`, `GroupNorm`, `ModMaxPool2d`, `ComplexLRUBlock`, `ComplexTransformerBlock`), `init`, `optim` (`ComplexAdamW`), `losses` |
+| **Spectral & Attention** | `ops_wave_vsa_geom.cu` (`spectral_{gather,scatter}_2d`, `attn_abs_fwd` WMMA/SIMT) | `spectral` (`ComplexSpectralConv{1,2}d`, `ComplexAttention`, `complex_attention`) |
+| **Wave Optics & VSA** | `ops_wave_vsa_geom.cu` (`cis`, `angular_spectrum`, `greens_3d`, `fhrr_*`) | `wave` (ASM propagation, Helmholtz Green's 3D), `vsa` (FHRR & HRR hypervectors) |
+| **Geometry & Algebras** | `algebras.hpp`, `geometry.hpp` | `geometry` (Mobius, Cayley, Poincare disk, CP^1/CP^n Fubini-Study, Quaternions, Split/Dual Complex), `gnn` (`MagNetConv`) |
+| **Scientific & Signal** | `ops_domains_ext.cu` | `mri` (`KbNufft2d`, SENSE), `radar` (SAR backprojection, Capon MVDR, MUSIC), `comms` (MIMO MMSE, RF memory polynomial), `quantum` (statevector gates, Pauli exp), `audio` (Deep Filtering, cIRM, STFT) |
+
+---
+
+## Verification & Honest Limitations
+
+All evidence claims and exact artifacts are tracked in [`docs/CLAIMS.md`](docs/CLAIMS.md) and [`docs/done-checklist.md`](docs/done-checklist.md):
+
+- **Verified (`IMPLEMENTED` / `OBSERVED` on `RTX 3060`, CUDA `13.5`):**
+  - **C++/CUDA CI (`25/25` CTest per lane):** `cuda13.5-win` (MSVC 2022), `cuda13.5-wsl-gcc` (GCC 13), `cuda13.5-wsl-clang` (Clang 18), plus `cuda13.5-wsl-multiarch` (`sm_75;80;86;89;90;100;120`, `43/43` build steps).
+  - **Host-only C++20 (`4,806` assertions × 3 compilers):** MSVC `/W4 /WX`, GCC & Clang `-Wall -Wextra -Werror`, with compile-time `-ffast-math` / `/fp:fast` rejection.
+  - **Runtime `linalg.hpp` & safety guard zones:** `test_linalg` (`153/153` assertions with real `cublas64_13.dll` + `cufft64_12.dll` + aliasing rejection) and `test_guard_zones` (`35,736/35,736` device `0xDEADBEEF` canary & 4-stream concurrency assertions).
+  - **Python & verification harness:** `pytest tests/python -v` (**`34 passed`** on installed portable wheel, covering CUDA + CPU fallback + WMMA attention + autograd + 4-stream isolation), Linux portable `libcplx_ops.so` + `_cplx_dlpack.abi3.so` build (`rc=0`), Windows harness **`126 passed`**, WSL2 harness **`7 passed`**, docs audit **`7 passed`**.
+- **Explicitly `UNAUDITED` / Environment-Blocked:**
+  - **CUDA Compute Sanitizer (`memcheck`/`initcheck`/`synccheck`/`racecheck`):** Aborts on this Windows WDDM host & WSL2 without Administrator `EnableDebuggerInterface.bat` (tracked honestly as `UNAUDITED` in [`docs/CLAIMS.md`](docs/CLAIMS.md)).
+  - **Non-`sm_86` physical GPUs & older CUDA toolkits:** `sm_75, 80, 89, 90, 100, 120` + `compute_120` PTX are compile/link-verified only; CUDA `12.9`/`13.0`/`13.2` lanes and Linux-only `cufinufft` were not executed locally.
+
+---
+
+## Documentation
+
+| Document | Contents |
+|---|---|
+| [`docs/api.md`](docs/api.md) | Complete C++ (`<cplx/*>`) and Python (`cplx_torch.*`) API reference |
+| [`docs/benchmarks.md`](docs/benchmarks.md) | RTX 3060 PyTorch `2.15.0+cu132`, competitor audit, speedups, and non-wins |
+| [`docs/CLAIMS.md`](docs/CLAIMS.md) | Claim ledger (`IMPLEMENTED` / `OBSERVED` / `REFUTED` / `UNAUDITED`) |
+| [`docs/setup.md`](docs/setup.md) | Windows, Linux/WSL2 CUDA `13.5`, `pip install`, portable multi-arch, and CPU-only setup |
+| [`docs/how-to-verify.md`](docs/how-to-verify.md) | Exact CTest, host C++20, `pytest`, benchmark, harness, and sanitizer commands |
+| [`docs/numerics.md`](docs/numerics.md) | Widening promotion, round-to-odd, pure-FP32 `df32` `pow`, Baudin-Smith/Kahan/Hull math |
+| [`docs/cost_table.md`](docs/cost_table.md) | Scalar C++ micro-benchmark table ([`reports/bench/baseline.json`](reports/bench/baseline.json)) |
+| [`docs/resources.md`](docs/resources.md) | PTXAS register & spill table (`0` spills across all `38` kernels on `sm_86`) |
+| [`docs/accuracy/final_full.md`](docs/accuracy/final_full.md) | Full sampled scalar accuracy report (`200k` `f16/bf16/f64`, `100M` `f32` per region) |
+| [`docs/done-checklist.md`](docs/done-checklist.md) | Verified deliverables and remaining environment-blocked items |
+
+---
+
+## License
+
+Licensed under the [GNU General Public License v3.0](LICENSE).
