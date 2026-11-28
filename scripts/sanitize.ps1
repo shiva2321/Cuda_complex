@@ -6,7 +6,18 @@ param(
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
 $env:CUDA_PATH = $CudaRoot
+$TorchLib = Join-Path $RepoRoot ".venv_bench\Lib\site-packages\torch\lib"
+if (Test-Path $TorchLib) {
+    $env:PATH = "$TorchLib;$env:PATH"
+    $env:CPLX_REQUIRE_LINALG = "1"
+}
 $env:PATH = "$CudaRoot\bin;$CudaRoot\bin\x64;$CudaRoot\compute-sanitizer;$env:PATH"
+
+$FreshDll = Join-Path $RepoRoot (Join-Path $BuildDir "cplx_ops.dll")
+$TestsDll = Join-Path $RepoRoot (Join-Path $BuildDir "tests\cplx_ops.dll")
+if (Test-Path $FreshDll) {
+    Copy-Item $FreshDll $TestsDll
+}
 
 $UnitBins = @(
     "test_type.exe",

@@ -41,8 +41,9 @@ Generated from observed commands and output files on this machine (`NVIDIA GeFor
   - Windows `.venv`: `pytest harness/tests scripts/test_ci.py scripts/test_compare_bench.py -v` -> **`126 passed, 0 failed`** (`thrust/exp/f64` Windows MSVC preprocessor fix verified).
   - WSL2 Ubuntu: `/home/asta/.venvs/cplx-cuda13.5/bin/pytest harness/tests/test_impls.py scripts/test_ci.py scripts/test_compare_bench.py -v` -> **`7 passed, 0 failed`**.
 
+- [x] **NVIDIA Compute Sanitizer (`scripts/sanitize.ps1`):** `IMPLEMENTED` — All **`44/44`** combinations (`11` CUDA test binaries × `memcheck`, `initcheck`, `synccheck`, `racecheck`, including `test_linalg` with `CPLX_REQUIRE_LINALG=1` and `test_guard_zones`) pass with **`0 errors, 0 warnings`** (`SANITIZE_WIN_OK`); `racecheck` caught and drove the fix for a real WAR shared-memory race in `block_sum`/`block_max`.
+
 ## Remaining Unverified / Environment-Blocked Items
 
-- [ ] **NVIDIA Compute Sanitizer (`scripts/sanitize.sh`, `scripts/sanitize.ps1`):** `UNAUDITED` — Both Windows and WSL2 abort with `Error: Failed to initialize WDDM debugger interface. Please run EnableDebuggerInterface.bat as an administrator` (requires Admin elevation on the Windows host). Device buffer over-read/over-write and multi-stream races are partially covered by `test_guard_zones` (`35,736` assertions), not by full hardware sanitizer instrumentation.
 - [ ] **Multi-Arch Runtime Outside `sm_86` & Older CUDA Lanes:** `UNAUDITED` — Physical GPU execution verified on `RTX 3060` (`sm_86`) + `CUDA 13.5` only (`sm_75, 80, 89, 90, 100, 120` + `compute_120` PTX compile/link-verified only); CUDA `12.9`/`13.0`/`13.2` lanes absent locally.
 - [ ] **Integrity Kit (`.integrity/`):** Not installed in this repository; documentation completeness checks run via `harness/tests/test_docs.py`.

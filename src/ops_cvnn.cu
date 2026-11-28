@@ -68,7 +68,9 @@ __device__ __forceinline__ float block_sum(float v, float* smem) {
         if (lane == 0) smem[0] = tot;
     }
     __syncthreads();
-    return smem[0];
+    const float out = smem[0];
+    __syncthreads();
+    return out;
 }
 
 template <int kNumWarps = 8>
@@ -87,7 +89,9 @@ __device__ __forceinline__ float block_max(float v, float* smem) {
         if (lane == 0) smem[0] = mx;
     }
     __syncthreads();
-    return smem[0];
+    const float out = smem[0];
+    __syncthreads();
+    return out;
 }
 
 // =========================================================================

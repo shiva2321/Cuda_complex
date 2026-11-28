@@ -38,7 +38,9 @@ __device__ __forceinline__ float block_sum_f32(float v, float* smem) {
         }
     }
     __syncthreads();
-    return smem[0];
+    const float out = smem[0];
+    __syncthreads();
+    return out;
 }
 
 // =========================================================================
