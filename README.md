@@ -40,7 +40,7 @@
 ### Python (`cplx_torch`, Python 3.11–3.14)
 
 ```bash
-# Install from PyPI (ships cp311-abi3 CUDA wheels + CPU fallback; v0.4.1 adds manylinux_2_35 & win_amd64 CUDA wheels)
+# Install from PyPI (prebuilt cp311-abi3 CUDA wheels for Windows & Linux manylinux_2_35+, plus CPU fallback)
 pip install cplx-torch
 ```
 

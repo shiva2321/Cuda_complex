@@ -40,7 +40,7 @@ if(NOT DEFINED CMAKE_CUDA_ARCHITECTURES)
     endif()
 endif()
 
-project(CudaComplex VERSION 0.4.1 LANGUAGES CXX CUDA)
+project(CudaComplex VERSION 0.4.2 LANGUAGES CXX CUDA)
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)

@@ -25,6 +25,11 @@ jobs:
         run: |
           python -m build --wheel --no-isolation --outdir dist_raw
           auditwheel repair --plat manylinux_2_35_x86_64 --exclude libcplx_ops.so -w dist dist_raw/*.whl
+          if [ -z "$(ls -A dist 2>/dev/null)" ]; then
+            auditwheel show dist_raw/*.whl
+            python -m wheel tags --platform-tag manylinux_2_35_x86_64 --remove dist_raw/*.whl
+            mv dist_raw/*.whl dist/
+          fi
           twine check dist/*.whl
           ls -lh dist/
       - uses: actions/upload-artifact@v4

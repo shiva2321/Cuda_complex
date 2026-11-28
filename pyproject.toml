@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cplx-torch"
-version = "0.4.1"
+version = "0.4.2"
 description = "IEEE-safe C++20/CUDA complex arithmetic, fused CUDA neural/domain ops, and zero-copy PyTorch complex layers"
 readme = "README.md"
 requires-python = ">=3.11"

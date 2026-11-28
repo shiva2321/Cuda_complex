@@ -7,7 +7,7 @@ import importlib.util
 from . import cupy_api as cupy_api
 from ._loader import is_native_available, load_native
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 __all__ = ["__version__", "is_native_available", "load_native", "cupy_api"]
 

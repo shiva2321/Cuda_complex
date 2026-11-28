@@ -6,7 +6,7 @@ import importlib.util
 import os
 from pathlib import Path
 
-from setuptools import find_packages, setup
+from setuptools import Distribution, find_packages, setup
 from setuptools.command.build_py import build_py as _build_py
 
 REPO_ROOT = Path(__file__).resolve().parent
@@ -88,12 +88,20 @@ except ImportError:
     pass
 
 
+class BinaryDistribution(Distribution):
+    """Ensure native CUDA builds install into platlib (required by auditwheel)."""
+
+    def has_ext_modules(self) -> bool:
+        return not _is_cpu_only()
+
+
 _CPU_ONLY = _is_cpu_only()
 _NATIVE_PATTERNS = (
     ["_native/*.dll", "_native/*.pyd"] if os.name == "nt" else ["_native/*.so"]
 )
 
 setup(
+    distclass=BinaryDistribution,
     packages=find_packages(where="python"),
     package_dir={"": "python"},
     package_data=({} if _CPU_ONLY else {"cplx_torch": _NATIVE_PATTERNS}),
