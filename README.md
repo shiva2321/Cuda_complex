@@ -1,31 +1,35 @@
 <div align="center">
 
-# `cplx` & `cplx_torch`
+<h1>Cuda_Complex</h1>
 
-**Strict C99 Annex G Complex Math for C++20/CUDA, Fused Multi-Arch GPU Kernels, and a Complete Complex-Valued PyTorch & CuPy Stack**
+<p><strong>Strict C99 Annex G Complex Math for C++20/CUDA, Fused Multi-Arch GPU Kernels, and a Complete Complex-Valued PyTorch &amp; CuPy Stack</strong></p>
 
-[![C++20 / CUDA 20](https://img.shields.io/badge/C%2B%2B20%20%2F%20CUDA-20-76B900?style=flat-square&logo=nvidia&logoColor=white)](include/cplx/complex.hpp)
-[![Python 3.11+ abi3](https://img.shields.io/badge/Python-3.11%2B%20cp311--abi3-3776AB?style=flat-square&logo=python&logoColor=white)](pyproject.toml)
-[![CUDA Archs](https://img.shields.io/badge/CUDA%20Archs-sm__75%E2%80%93sm__120%20%2B%20PTX-0A7EA4?style=flat-square)](CMakeLists.txt)
-[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20CPU-4C566A?style=flat-square)](docs/setup.md)
-[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue?style=flat-square)](LICENSE)
+<p>
+  <img src="https://img.shields.io/badge/C%2B%2B20%20%2F%20CUDA-20-76B900?style=flat-square&logo=nvidia&logoColor=white" alt="" height="20" />
+  <img src="https://img.shields.io/badge/Python-3.11%2B%20cp311--abi3-3776AB?style=flat-square&logo=python&logoColor=white" alt="" height="20" />
+  <img src="https://img.shields.io/badge/CUDA%20Archs-sm__75%E2%80%93sm__120%20%2B%20PTX-0A7EA4?style=flat-square" alt="" height="20" />
+  <img src="https://img.shields.io/badge/Platforms-Windows%20%7C%20Linux%20%7C%20CPU-4C566A?style=flat-square" alt="" height="20" />
+  <img src="https://img.shields.io/badge/License-Apache%202.0-blue?style=flat-square" alt="" height="20" />
+</p>
 
-[Quick Start](#quick-start) ·
-[Architecture](#architecture) ·
-[Why `cplx`?](#why-cplx--cplx_torch) ·
-[Benchmarks](#benchmarks-rtx-3060) ·
-[Examples](#runnable-examples) ·
-[Module Map](#module-map) ·
-[Verification](#verification--honest-limitations) ·
-[Docs](#documentation)
+<p>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="#why-this-stack">Why This Stack</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#runnable-examples">Examples</a> ·
+  <a href="#module-map">Module Map</a> ·
+  <a href="#verification">Verification</a> ·
+  <a href="#documentation">Docs</a>
+</p>
 
 </div>
 
 ---
 
-Complex arithmetic on GPUs is fragmented at both ends of the stack. Standard CUDA headers (`cuComplex`, `thrust::complex`, `cuda::std::complex`) produce Annex G special-value mismatches on overflow/underflow boundaries and omit `fp16`/`bf16` transcendentals, while stock PyTorch CUDA raises `NotImplementedError` or `RuntimeError` across core complex layers (`BatchNorm2d`, `LayerNorm`, `GroupNorm`, `Softmax`, `MaxPool2d`, `AvgPool2d`, `GELU`, `ComplexHalf` `Linear`, and `SDPA`).
+Standard CUDA complex headers (`cuComplex`, `thrust::complex`, `cuda::std::complex`) fail Annex G corner cases and omit half-precision transcendentals, while stock PyTorch CUDA raises `NotImplementedError` or `RuntimeError` across core complex neural layers (norms, pooling, softmax, GELU, half-precision linear, and SDPA).
 
-**`Cuda_Complex`** bridges both layers in one repository: header-only C++20/CUDA scalar math (`cplx`), a portable C-ABI CUDA kernel library (`cplx_ops`), and a `pip install`-able PyTorch/CuPy package (`cplx_torch`) using a zero-copy `cp311-abi3` DLPack bridge with pure-PyTorch CPU parity.
+**Cuda_Complex** unifies both layers in one repository: header-only C++20/CUDA math (`cplx`), a portable C-ABI CUDA kernel library (`cplx_ops`), and a `pip install`-able PyTorch/CuPy package (`cplx_torch`) backed by a zero-copy `cp311-abi3` DLPack bridge with full CPU parity.
 
 | Pillar | What You Get | Measured Evidence (`RTX 3060`, `sm_86`) |
 |---|---|---|
@@ -124,7 +128,7 @@ g++ -std=c++20 -O2 -Iinclude my_app.cpp -o my_app
 
 ---
 
-## Why `cplx` & `cplx_torch`?
+## Why This Stack
 
 ### 1. Scalar Accuracy vs Vendor C++ Complex Libraries (`sm_86`, CUDA `13.5`)
 
@@ -146,9 +150,9 @@ Audited directly on PyTorch `2.15.0+cu132` (`Python 3.12.10`, [`reports/bench/co
 
 ---
 
-## Benchmarks (`RTX 3060`)
+## Benchmarks
 
-All measurements below are `OBSERVED` on `NVIDIA GeForce RTX 3060` 12 GB (`sm_86`), PyTorch `2.15.0+cu132`, `warmup=5`, `reps=20`, `seed=20261127` (or median CUDA event timings for the v0.3.0 & WSL2 suites). Every chart is auto-generated from [`reports/bench/*.json`](reports/bench/) via [`scripts/gen_charts.py`](scripts/gen_charts.py); full ±95% CIs and parity checks live in [`docs/benchmarks.md`](docs/benchmarks.md) and [`docs/cost_table.md`](docs/cost_table.md).
+All measurements below are `OBSERVED` on an `NVIDIA GeForce RTX 3060` 12 GB (`sm_86`) with PyTorch `2.15.0+cu132`, `warmup=5`, `reps=20`, `seed=20261127` (or median CUDA event timings for the v0.3.0 & WSL2 suites).
 
 <p align="center">
   <img src="docs/assets/bench_cvnn_speedups.svg" alt="cplx_torch Speedups Across CVNN and Domain Kernels" width="100%"/>
@@ -172,6 +176,8 @@ All measurements below are `OBSERVED` on `NVIDIA GeForce RTX 3060` 12 GB (`sm_86
 | **Batched Linalg** | `hermitian_eigh[warp]` (`B=4096`, `N=2` / `4` / `6`) | `0.063` / `0.260` / `0.688 ms` | `torch.linalg.eigh` (cuSOLVER) `0.367` / `0.662` / `0.961 ms` | **`5.79x` / `2.54x` / `1.40x`** |
 | **Quant & Spectral** | `polar_quantize` (`polar8`) / `spectral_filter_1d` (`L=256`) | `0.182` / `0.160 ms` | Eager GPU `10.724 ms` / `torch.fft` (`cuFFT`) `0.231 ms` | **`58.84x` / `1.45x`** |
 | **Domain & Scalar** | RF Memory Poly / SAR BP / `cplx::pow(cfloat)` `df32` | `0.112` / `0.582 ms` / `0.327 ns` | Eager GPU `5.859` / `16.507 ms` / prior FP64-path `pow` `2.304 ns` | **`52.38x` / `28.35x` / `7.06x`** |
+
+Every chart is auto-generated from [`reports/bench/`](reports/bench/) via [`scripts/gen_charts.py`](scripts/gen_charts.py); full ±95% CIs and parity checks live in [`docs/benchmarks.md`](docs/benchmarks.md) and [`docs/cost_table.md`](docs/cost_table.md).
 
 <details>
 <summary><strong>Expand v0.3.0 Kernel Speedup & Honest Crossover Chart (<code>bench_v03_kernels.svg</code>)</strong></summary>
@@ -218,7 +224,7 @@ All 4 self-contained scripts in [`examples/`](examples/) run end-to-end on CUDA 
 
 ---
 
-## Verification & Honest Limitations
+## Verification
 
 All claims, controls, and artifact paths are tracked in [`docs/CLAIMS.md`](docs/CLAIMS.md) and [`docs/done-checklist.md`](docs/done-checklist.md):
 

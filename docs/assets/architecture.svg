@@ -148,8 +148,8 @@
 
   <rect x="352" y="372" width="298" height="62" rx="8" fill="#0f172a" fill-opacity="0.88" stroke="#065f46" stroke-width="1"/>
   <text x="364" y="391" class="mod-title">Domain &amp; Linear Algebra</text>
-  <text x="364" y="408" class="mod-line">2D/3D KB-NUFFT · SAR BP · RF DPD · Audio</text>
-  <text x="364" y="424" class="mod-line">Warp Hermitian eigh · Polar Quant · SMEM FFT</text>
+  <text x="364" y="408" class="mod-line">2D/3D KB-NUFFT · SAR · RF DPD · Audio</text>
+  <text x="364" y="424" class="mod-line">Warp eigh · Polar Quant · SMEM FFT</text>
 
   <rect x="662" y="372" width="298" height="62" rx="8" fill="#0f172a" fill-opacity="0.88" stroke="#065f46" stroke-width="1"/>
   <text x="674" y="391" class="mod-title">Portable Multi-Arch Fatbin</text>
@@ -174,13 +174,13 @@
   <!-- Layer 1 Sub-cards (3 columns) -->
   <rect x="42" y="514" width="298" height="44" rx="8" fill="#0f172a" fill-opacity="0.88" stroke="#92400e" stroke-width="1"/>
   <text x="54" y="531" class="mod-title">Strict Annex G Scalar Math</text>
-  <text x="54" y="548" class="mod-line">35 ops × f16/bf16/f32/f64 · df32 pow · 0 spills</text>
+  <text x="54" y="548" class="mod-line">35 ops × f16/bf16/f32/f64 · df32 pow</text>
 
   <rect x="352" y="514" width="298" height="44" rx="8" fill="#0f172a" fill-opacity="0.88" stroke="#92400e" stroke-width="1"/>
   <text x="364" y="531" class="mod-title">Algebras &amp; Geometry</text>
-  <text x="364" y="548" class="mod-line">Quaternion · Dual/Split · Mobius · Poincare · CP¹</text>
+  <text x="364" y="548" class="mod-line">Quat · Dual/Split · Mobius · Poincare · CP¹</text>
 
   <rect x="662" y="514" width="298" height="44" rx="8" fill="#0f172a" fill-opacity="0.88" stroke="#92400e" stroke-width="1"/>
   <text x="674" y="531" class="mod-title">Host C++20 &amp; Runtime</text>
-  <text x="674" y="548" class="mod-line">No-CUDA host · cplx::fast · Dynamic cuBLAS/cuFFT</text>
+  <text x="674" y="548" class="mod-line">No-CUDA · cplx::fast · cuBLAS / cuFFT</text>
 </svg>
