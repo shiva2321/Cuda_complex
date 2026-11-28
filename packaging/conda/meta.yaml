@@ -1,0 +1,41 @@
+{% set name = "cplx-torch" %}
+{% set version = "0.4.0" %}
+
+package:
+  name: {{ name|lower }}
+  version: {{ version }}
+
+source:
+  url: https://github.com/shiva2321/Cuda_complex/releases/download/v{{ version }}/cplx_torch-{{ version }}.tar.gz
+  sha256: "0e956d3141fff0c75485d84f76b234e1fad15e6a303537c30787dacfe85415c0"
+
+build:
+  number: 0
+  noarch: python
+  script_env:
+    - CPLX_CPU_ONLY=1
+  script: {{ PYTHON }} -m pip install . --no-deps --no-build-isolation -vv
+
+requirements:
+  host:
+    - python >=3.11
+    - pip
+    - setuptools >=64
+    - wheel
+  run:
+    - python >=3.11
+    - pytorch >=2.1
+
+test:
+  imports:
+    - cplx_torch
+  commands:
+    - python -c "import cplx_torch as ct; assert ct.__version__ == '{{ version }}'"
+
+about:
+  home: https://github.com/shiva2321/Cuda_complex
+  license: Apache-2.0
+  license_family: APACHE
+  license_file: LICENSE
+  summary: Strict C99 Annex G C++20/CUDA complex math, fused GPU kernels, and complex PyTorch layers
+  dev_url: https://github.com/shiva2321/Cuda_complex

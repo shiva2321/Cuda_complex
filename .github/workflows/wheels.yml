@@ -1,4 +1,4 @@
-name: Build Portable abi3 Wheels
+name: Build & Publish Portable abi3 Wheels
 
 on:
   workflow_dispatch:
@@ -27,21 +27,39 @@ jobs:
           name: cplx-torch-linux-wheel
           path: dist/*.whl
 
-  build-cpu-wheel:
+  build-cpu-and-sdist:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Build pure-Python CPU wheel
+      - name: Build pure-Python CPU wheel and sdist
         env:
           CPLX_CPU_ONLY: "1"
         run: |
-          python -m pip install build wheel setuptools
-          python -m build --wheel --no-isolation --outdir dist
+          python -m pip install build wheel setuptools twine
+          python -m build --no-isolation --outdir dist
+          twine check dist/*
           ls -lh dist/
       - uses: actions/upload-artifact@v4
         with:
-          name: cplx-torch-cpu-wheel
-          path: dist/*.whl
+          name: cplx-torch-cpu-sdist
+          path: dist/*
+
+  publish-pypi:
+    needs: [build-cpu-and-sdist]
+    if: github.event_name == 'release' && vars.ENABLE_PYPI_PUBLISH == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: pypi
+      url: https://pypi.org/p/cplx-torch
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cplx-torch-cpu-sdist
+          path: dist/
+      - name: Publish sdist and pure-Python wheel to PyPI via OIDC Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@release/v1

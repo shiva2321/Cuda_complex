@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 662" width="960" height="662" role="img" aria-label="v0.4.0 Algorithmic Upgrades: Ozaki-II FP64, ES SMEM NUFFT &amp; Brent-Luk eigh">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#111b2e"/>
+    </linearGradient>
+    <linearGradient id="barCyan" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0ea5e9"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="barTeal" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+    <linearGradient id="barAmber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="barRose" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#e11d48"/>
+      <stop offset="100%" stop-color="#fb7185"/>
+    </linearGradient>
+    <style>
+      .title { font: 700 18px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #f8fafc; }
+      .sub { font: 400 12px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94a3b8; }
+      .lbl { font: 600 12.5px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #e2e8f0; }
+      .note { font: 400 11px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94a3b8; }
+      .val { font: 700 12.5px 'JetBrains Mono', Consolas, monospace; fill: #f8fafc; }
+      .axis { font: 500 11px 'JetBrains Mono', Consolas, monospace; fill: #94a3b8; }
+      .leg { font: 500 11px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #cbd5e1; }
+    </style>
+  </defs>
+  <rect x="1" y="1" width="958" height="660" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="26" y="34" class="title">v0.4.0 Algorithmic Upgrades: Ozaki-II FP64, ES SMEM NUFFT &amp; Brent-Luk eigh</text>
+  <text x="26" y="54" class="sub">Measured on NVIDIA GeForce RTX 3060 (sm_86) | PyTorch 2.15.0+cu132 &amp; WSL2 cuFINUFFT 2.5.1 | median CUDA timing</text>
+  <rect x="26" y="66" width="11" height="11" rx="3" fill="#fbbf24"/>
+  <text x="42" y="75.5" class="leg">Ozaki-II INT8-TC FP64</text>
+  <rect x="202.6" y="66" width="11" height="11" rx="3" fill="#34d399"/>
+  <text x="218.6" y="75.5" class="leg">Brent-Luk Warp eigh</text>
+  <rect x="366.0" y="66" width="11" height="11" rx="3" fill="#38bdf8"/>
+  <text x="382.0" y="75.5" class="leg">ES SMEM 2D/3D NUFFT</text>
+  <rect x="529.4" y="66" width="11" height="11" rx="3" fill="#fb7185"/>
+  <text x="545.4" y="75.5" class="leg">Non-win vs cuFINUFFT 2D fwd</text>
+  <line x1="444.9" y1="88" x2="444.9" y2="602" stroke="#64748b" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="444.9" y="620" text-anchor="middle" class="axis">1x</text>
+  <line x1="524.7" y1="88" x2="524.7" y2="602" stroke="#1e293b" stroke-width="1"/>
+  <text x="524.7" y="620" text-anchor="middle" class="axis">2x</text>
+  <line x1="604.6" y1="88" x2="604.6" y2="602" stroke="#1e293b" stroke-width="1"/>
+  <text x="604.6" y="620" text-anchor="middle" class="axis">3x</text>
+  <line x1="684.5" y1="88" x2="684.5" y2="602" stroke="#1e293b" stroke-width="1"/>
+  <text x="684.5" y="620" text-anchor="middle" class="axis">4x</text>
+  <line x1="764.3" y1="88" x2="764.3" y2="602" stroke="#1e293b" stroke-width="1"/>
+  <text x="764.3" y="620" text-anchor="middle" class="axis">5x</text>
+  <rect x="18" y="94" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="109" class="lbl">Brent-Luk Warp eigh N=2 (B=4096)</text>
+  <text x="26" y="123" class="note">0.069 ms vs cuSOLVER (0.353 ms)</text>
+  <rect x="365" y="103" width="411.0" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="785.0" y="116" class="val" fill="#f8fafc">5.15x</text>
+  <text x="26" y="147" class="lbl">Ozaki-II INT8-TC FP64 (2048x2048)</text>
+  <text x="26" y="161" class="note">91.07 vs 382.86 ms (rel 2.2e-15)</text>
+  <rect x="365" y="141" width="335.8" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="709.8" y="154" class="val" fill="#f8fafc">4.20x</text>
+  <rect x="18" y="170" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="185" class="lbl">Brent-Luk Warp eigh N=4 (B=4096)</text>
+  <text x="26" y="199" class="note">0.144 ms vs cuSOLVER (0.599 ms)</text>
+  <rect x="365" y="179" width="331.5" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="705.5" y="192" class="val" fill="#f8fafc">4.15x</text>
+  <text x="26" y="223" class="lbl">Brent-Luk Warp eigh N=6 (B=4096)</text>
+  <text x="26" y="237" class="note">0.269 ms vs cuSOLVER (0.933 ms)</text>
+  <rect x="365" y="217" width="276.5" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="650.5" y="230" class="val" fill="#f8fafc">3.46x</text>
+  <rect x="18" y="246" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="261" class="lbl">ES SMEM 3D NUFFT fwd J=6 vs KB</text>
+  <text x="26" y="275" class="note">1.06 ms vs v0.3 KB (3.39 ms)</text>
+  <rect x="365" y="255" width="256.2" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="630.2" y="268" class="val" fill="#f8fafc">3.21x</text>
+  <text x="26" y="299" class="lbl">Brent-Luk Warp eigh N=8 (B=4096)</text>
+  <text x="26" y="313" class="note">0.417 ms vs cuSOLVER (1.258 ms)</text>
+  <rect x="365" y="293" width="241.1" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="615.1" y="306" class="val" fill="#f8fafc">3.02x</text>
+  <rect x="18" y="322" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="337" class="lbl">Ozaki-II INT8-TC FP64 (1024x1024)</text>
+  <text x="26" y="351" class="note">18.67 vs 48.29 ms (rel 1.6e-15)</text>
+  <rect x="365" y="331" width="206.5" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="580.5" y="344" class="val" fill="#f8fafc">2.59x</text>
+  <text x="26" y="375" class="lbl">ES SMEM 3D Adj J=6 vs cuFINUFFT 2.5.1</text>
+  <text x="26" y="389" class="note">2.75 ms vs cuFINUFFT (6.79 ms)</text>
+  <rect x="365" y="369" width="197.1" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="571.1" y="382" class="val" fill="#f8fafc">2.47x</text>
+  <rect x="18" y="398" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="413" class="lbl">ES SMEM 2D NUFFT fwd J=6 vs KB</text>
+  <text x="26" y="427" class="note">1.14 ms vs v0.3 KB (2.58 ms)</text>
+  <rect x="365" y="407" width="179.8" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="553.8" y="420" class="val" fill="#f8fafc">2.25x</text>
+  <text x="26" y="451" class="lbl">ES SMEM 2D NUFFT adj J=6 vs KB</text>
+  <text x="26" y="465" class="note">2.05 ms vs v0.3 KB (4.25 ms)</text>
+  <rect x="365" y="445" width="165.6" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="539.6" y="458" class="val" fill="#f8fafc">2.07x</text>
+  <rect x="18" y="474" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="489" class="lbl">ES SMEM 3D NUFFT adj J=6 vs KB</text>
+  <text x="26" y="503" class="note">3.04 ms vs v0.3 KB (6.21 ms)</text>
+  <rect x="365" y="483" width="163.0" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="537.0" y="496" class="val" fill="#f8fafc">2.04x</text>
+  <text x="26" y="527" class="lbl">Ozaki-II INT8-TC FP64 (512x512)</text>
+  <text x="26" y="541" class="note">5.50 vs 6.19 ms (rel 7.1e-16)</text>
+  <rect x="365" y="521" width="89.8" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="463.8" y="534" class="val" fill="#f8fafc">1.12x</text>
+  <line x1="20" y1="554" x2="940" y2="554" stroke="#334155" stroke-width="1" stroke-dasharray="5 4"/>
+  <rect x="18" y="562" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="577" class="lbl">ES SMEM 2D Fwd J=6 vs cuFINUFFT 2.5.1</text>
+  <text x="26" y="591" class="note">0.96 ms vs cuFINUFFT (0.54 ms)</text>
+  <rect x="365" y="571" width="45.1" height="18" rx="5" fill="url(#barRose)"/>
+  <text x="419.1" y="584" class="val" fill="#fda4af">0.56x</text>
+  <text x="26" y="648" class="note">Sources: reports/bench/v04_speedups.json &amp; reports/bench/cufinufft_wsl.json (auto-generated by scripts/gen_charts.py).</text>
+</svg>

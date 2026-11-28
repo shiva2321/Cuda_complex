@@ -54,6 +54,9 @@ static int map_dl_dtype(DLDataType dt, int allow_cbf16_pair, int32_t* out_cplx_d
     if (dt.code == 0U && dt.bits == 32) { /* kDLInt32 */
         *out_cplx_dtype = CPLX_DTYPE_I32;
         return 1;
+    } else if (dt.code == 0U && dt.bits == 8) { /* kDLInt8 */
+        *out_cplx_dtype = CPLX_DTYPE_I8;
+        return 1;
     } else if (dt.code == 1U && dt.bits == 8) { /* kDLUInt8 */
         *out_cplx_dtype = CPLX_DTYPE_U8;
         return 1;
@@ -106,6 +109,7 @@ static int unpack_tensor_arg(PyObject* obj, int mode, UnpackedTensor* out) {
     const int is_bf16 = (d->dtype.code == 4U && d->dtype.bits == 16 && d->dtype.lanes == 1);
     const int is_complex = (d->dtype.code == 5U);
     const int is_i32 = (d->dtype.code == 0U && d->dtype.bits == 32 && d->dtype.lanes == 1);
+    const int is_i8 = (d->dtype.code == 0U && d->dtype.bits == 8 && d->dtype.lanes == 1);
     const int is_u8 = (d->dtype.code == 1U && d->dtype.bits == 8 && d->dtype.lanes == 1);
     int as_cbf16_pair = 0;
 
@@ -128,13 +132,13 @@ static int unpack_tensor_arg(PyObject* obj, int mode, UnpackedTensor* out) {
             return 0;
         }
     } else if (mode == 1) {
-        if (is_complex || is_i32 || is_u8) {
+        if (is_complex || is_i32 || is_i8 || is_u8) {
             PyErr_SetString(PyExc_TypeError, "Expected real floating-point tensor");
             release_unpacked(out);
             return 0;
         }
     } else if (mode == 2) {
-        if (is_i32 || is_u8) {
+        if (is_i32 || is_i8 || is_u8) {
             PyErr_SetString(PyExc_TypeError, "Expected floating-point or complex tensor");
             release_unpacked(out);
             return 0;
@@ -151,6 +155,12 @@ static int unpack_tensor_arg(PyObject* obj, int mode, UnpackedTensor* out) {
     } else if (mode == 4) {
         if (!is_u8) {
             PyErr_SetString(PyExc_TypeError, "Expected uint8 tensor");
+            release_unpacked(out);
+            return 0;
+        }
+    } else if (mode == 5) {
+        if (!is_i8) {
+            PyErr_SetString(PyExc_TypeError, "Expected int8 tensor");
             release_unpacked(out);
             return 0;
         }
@@ -1313,6 +1323,83 @@ static PyObject* py_spectral_filter_1d_fused(PyObject* s, PyObject* args) {
     return check_rc(rc);
 }
 
+static PyObject* py_ozaki_mod_encode(PyObject* s, PyObject* args) {
+    (void)s; PyObject *ox, *oe, *om; int axis = 0, beta = 53; unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOiiK", &ox, &oe, &om, &axis, &beta, &stream)) return NULL;
+    UnpackedTensor x, e, m;
+    if (!unpack_tensor_arg(ox, 1, &x) || !unpack_tensor_arg(oe, 3, &e) || !unpack_tensor_arg(om, 5, &m)) {
+        release_unpacked(&x); release_unpacked(&e); release_unpacked(&m); return NULL;
+    }
+    int32_t rc = cplx_ozaki_mod_encode(&x.desc, &e.desc, &m.desc, axis, beta, (void*)(uintptr_t)stream);
+    release_unpacked(&x); release_unpacked(&e); release_unpacked(&m);
+    return check_rc(rc);
+}
+
+static PyObject* py_ozaki_crt_decode(PyObject* s, PyObject* args) {
+    (void)s; PyObject *op, *oea, *oeb, *oo; int beta = 53; unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOiK", &op, &oea, &oeb, &oo, &beta, &stream)) return NULL;
+    UnpackedTensor p, ea, eb, o;
+    if (!unpack_tensor_arg(op, 3, &p) || !unpack_tensor_arg(oea, 3, &ea) ||
+        !unpack_tensor_arg(oeb, 3, &eb) || !unpack_tensor_arg(oo, 1, &o)) {
+        release_unpacked(&p); release_unpacked(&ea); release_unpacked(&eb); release_unpacked(&o); return NULL;
+    }
+    int32_t rc = cplx_ozaki_crt_decode(&p.desc, &ea.desc, &eb.desc, &o.desc, beta, (void*)(uintptr_t)stream);
+    release_unpacked(&p); release_unpacked(&ea); release_unpacked(&eb); release_unpacked(&o);
+    return check_rc(rc);
+}
+
+static PyObject* py_nufft2d_es_interp_smem(PyObject* s, PyObject* args) {
+    (void)s; PyObject *og, *ot, *opo, *obo, *oo; int J = 4, th = 16, tw = 16; float beta = 9.2f; unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOOifiiK", &og, &ot, &opo, &obo, &oo, &J, &beta, &th, &tw, &stream)) return NULL;
+    UnpackedTensor g, t, po, bo, o;
+    if (!unpack_tensor_arg(og, 0, &g) || !unpack_tensor_arg(ot, 1, &t) ||
+        !unpack_tensor_arg(opo, 3, &po) || !unpack_tensor_arg(obo, 3, &bo) || !unpack_tensor_arg(oo, 0, &o)) {
+        release_unpacked(&g); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o); return NULL;
+    }
+    int32_t rc = cplx_nufft2d_es_interp_smem(&g.desc, &t.desc, &po.desc, &bo.desc, &o.desc, J, beta, th, tw, (void*)(uintptr_t)stream);
+    release_unpacked(&g); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o);
+    return check_rc(rc);
+}
+
+static PyObject* py_nufft2d_es_spread_smem(PyObject* s, PyObject* args) {
+    (void)s; PyObject *ov, *ot, *opo, *obo, *oo; int J = 4, th = 16, tw = 16; float beta = 9.2f; unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOOifiiK", &ov, &ot, &opo, &obo, &oo, &J, &beta, &th, &tw, &stream)) return NULL;
+    UnpackedTensor v, t, po, bo, o;
+    if (!unpack_tensor_arg(ov, 0, &v) || !unpack_tensor_arg(ot, 1, &t) ||
+        !unpack_tensor_arg(opo, 3, &po) || !unpack_tensor_arg(obo, 3, &bo) || !unpack_tensor_arg(oo, 0, &o)) {
+        release_unpacked(&v); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o); return NULL;
+    }
+    int32_t rc = cplx_nufft2d_es_spread_smem(&v.desc, &t.desc, &po.desc, &bo.desc, &o.desc, J, beta, th, tw, (void*)(uintptr_t)stream);
+    release_unpacked(&v); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o);
+    return check_rc(rc);
+}
+
+static PyObject* py_nufft3d_es_interp_smem(PyObject* s, PyObject* args) {
+    (void)s; PyObject *og, *ot, *opo, *obo, *oo; int J = 4, td = 8, th = 8, tw = 8; float beta = 9.2f; unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOOifiiiK", &og, &ot, &opo, &obo, &oo, &J, &beta, &td, &th, &tw, &stream)) return NULL;
+    UnpackedTensor g, t, po, bo, o;
+    if (!unpack_tensor_arg(og, 0, &g) || !unpack_tensor_arg(ot, 1, &t) ||
+        !unpack_tensor_arg(opo, 3, &po) || !unpack_tensor_arg(obo, 3, &bo) || !unpack_tensor_arg(oo, 0, &o)) {
+        release_unpacked(&g); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o); return NULL;
+    }
+    int32_t rc = cplx_nufft3d_es_interp_smem(&g.desc, &t.desc, &po.desc, &bo.desc, &o.desc, J, beta, td, th, tw, (void*)(uintptr_t)stream);
+    release_unpacked(&g); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o);
+    return check_rc(rc);
+}
+
+static PyObject* py_nufft3d_es_spread_smem(PyObject* s, PyObject* args) {
+    (void)s; PyObject *ov, *ot, *opo, *obo, *oo; int J = 4, td = 8, th = 8, tw = 8; float beta = 9.2f; unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOOifiiiK", &ov, &ot, &opo, &obo, &oo, &J, &beta, &td, &th, &tw, &stream)) return NULL;
+    UnpackedTensor v, t, po, bo, o;
+    if (!unpack_tensor_arg(ov, 0, &v) || !unpack_tensor_arg(ot, 1, &t) ||
+        !unpack_tensor_arg(opo, 3, &po) || !unpack_tensor_arg(obo, 3, &bo) || !unpack_tensor_arg(oo, 0, &o)) {
+        release_unpacked(&v); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o); return NULL;
+    }
+    int32_t rc = cplx_nufft3d_es_spread_smem(&v.desc, &t.desc, &po.desc, &bo.desc, &o.desc, J, beta, td, th, tw, (void*)(uintptr_t)stream);
+    release_unpacked(&v); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o);
+    return check_rc(rc);
+}
+
 static PyMethodDef methods[] = {
     {"modrelu_fwd", py_modrelu_fwd, METH_VARARGS, NULL},
     {"modrelu_bwd", py_modrelu_bwd, METH_VARARGS, NULL},
@@ -1393,6 +1480,12 @@ static PyMethodDef methods[] = {
     {"polar_quantize", py_polar_quantize, METH_VARARGS, NULL},
     {"polar_dequantize", py_polar_dequantize, METH_VARARGS, NULL},
     {"spectral_filter_1d_fused", py_spectral_filter_1d_fused, METH_VARARGS, NULL},
+    {"ozaki_mod_encode", py_ozaki_mod_encode, METH_VARARGS, NULL},
+    {"ozaki_crt_decode", py_ozaki_crt_decode, METH_VARARGS, NULL},
+    {"nufft2d_es_interp_smem", py_nufft2d_es_interp_smem, METH_VARARGS, NULL},
+    {"nufft2d_es_spread_smem", py_nufft2d_es_spread_smem, METH_VARARGS, NULL},
+    {"nufft3d_es_interp_smem", py_nufft3d_es_interp_smem, METH_VARARGS, NULL},
+    {"nufft3d_es_spread_smem", py_nufft3d_es_spread_smem, METH_VARARGS, NULL},
     {NULL, NULL, 0, NULL},
 };
 

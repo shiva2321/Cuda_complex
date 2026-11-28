@@ -1,0 +1,8 @@
+include LICENSE README.md CMakeLists.txt pyproject.toml setup.py
+recursive-include cmake *
+recursive-include include *.h *.hpp
+recursive-include src *.cu *.cpp *.h *.hpp
+recursive-include python/csrc *.c *.h
+include scripts/build_python.py
+recursive-include python/cplx_torch *.py
+global-exclude *.dll *.pyd *.so *.lib *.exp *.o *.obj *.pyc __pycache__

@@ -1317,8 +1317,213 @@ __global__ void nufft3d_spread_kernel(const Z* __restrict__ vals,
 }
 
 // =========================================================================
-// 8. Batched Small-Matrix Hermitian Eigensolver (Warp-Cooperative Jacobi, N <= 16)
+// 8. Batched Small-Matrix Hermitian Eigensolver
+//    - 2 <= N <= 8: Parallel Brent-Luk Round-Robin Warp Jacobi (N/2 concurrent rotations)
+//    - 1 or 9 <= N <= 16: Warp-Cooperative Cyclic Jacobi
 // =========================================================================
+
+template <typename Z, typename RealOut, int kWarps = 4>
+__global__ void hermitian_eigh_brent_luk_kernel(const Z* __restrict__ A_in,
+                                                RealOut* __restrict__ evals_out,
+                                                Z* __restrict__ evecs_out,
+                                                int64_t B,
+                                                int N,
+                                                int max_sweeps) {
+    using CompT = typename std::conditional<sizeof(Z) == 16, double, float>::type;
+    __shared__ CompT s_ar[kWarps][8][9];
+    __shared__ CompT s_ai[kWarps][8][9];
+    __shared__ CompT s_vr[kWarps][8][9];
+    __shared__ CompT s_vi[kWarps][8][9];
+    __shared__ CompT s_c[kWarps][4];
+    __shared__ CompT s_sur[kWarps][4];
+    __shared__ CompT s_sui[kWarps][4];
+    __shared__ int s_do[kWarps][4];
+    __shared__ int s_p[kWarps][4];
+    __shared__ int s_q[kWarps][4];
+
+    const int lane = threadIdx.x;  // 0..31
+    const int warp = threadIdx.y;  // 0..kWarps-1
+    const int64_t b = static_cast<int64_t>(blockIdx.x) * kWarps + warp;
+    if (b >= B) return;
+
+    const Z* Ab = A_in + b * (N * N);
+    for (int idx = lane; idx < N * N; idx += 32) {
+        const int r = idx / N;
+        const int c = idx - r * N;
+        const auto a_rc = cplx::internal::cplx_io<Z>::load(Ab + r * N + c);
+        const auto a_cr = cplx::internal::cplx_io<Z>::load(Ab + c * N + r);
+        s_ar[warp][r][c] = CompT(0.5) * (static_cast<CompT>(a_rc.re) + static_cast<CompT>(a_cr.re));
+        s_ai[warp][r][c] = (r == c) ? CompT(0) : CompT(0.5) * (static_cast<CompT>(a_rc.im) - static_cast<CompT>(a_cr.im));
+        s_vr[warp][r][c] = (r == c) ? CompT(1) : CompT(0);
+        s_vi[warp][r][c] = CompT(0);
+    }
+    __syncwarp();
+
+    const int M = (N + 1) & ~1;      // even in {2, 4, 6, 8}
+    const int n_pairs = M >> 1;      // in {1, 2, 3, 4}
+    const int n_rounds = M - 1;      // in {1, 3, 5, 7}
+    int top[4], bot[4];
+    for (int j = 0; j < n_pairs; ++j) {
+        top[j] = 2 * j;
+        bot[j] = 2 * j + 1;
+    }
+
+    const CompT eps_tol = (sizeof(CompT) == 8) ? CompT(1e-14) : CompT(1e-7f);
+    for (int sweep = 0; sweep < max_sweeps; ++sweep) {
+        int any_rot_sweep = 0;
+        for (int rnd = 0; rnd < n_rounds; ++rnd) {
+            if (lane < n_pairs) {
+                int p = top[lane];
+                int q = bot[lane];
+                if (p > q) { int tmp = p; p = q; q = tmp; }
+                s_p[warp][lane] = p;
+                s_q[warp][lane] = q;
+                int do_rot = 0;
+                CompT c_rot = CompT(1), su_r = CompT(0), su_i = CompT(0);
+                if (p < N && q < N) {
+                    const CompT app = s_ar[warp][p][p];
+                    const CompT aqq = s_ar[warp][q][q];
+                    const CompT zr = s_ar[warp][p][q];
+                    const CompT zi = s_ai[warp][p][q];
+                    const CompT r = hypot(zr, zi);
+                    const CompT scale_ref = fabs(app) + fabs(aqq);
+                    if (r > eps_tol * (scale_ref > CompT(1) ? scale_ref : CompT(1))) {
+                        const CompT ur = zr / r;
+                        const CompT ui = zi / r;
+                        const CompT tau = (aqq - app) / (CompT(2) * r);
+                        const CompT t = (tau >= CompT(0) ? CompT(1) : CompT(-1)) / (fabs(tau) + sqrt(CompT(1) + tau * tau));
+                        c_rot = CompT(1) / sqrt(CompT(1) + t * t);
+                        const CompT s = t * c_rot;
+                        su_r = s * ur;
+                        su_i = s * ui;
+                        do_rot = 1;
+                    }
+                }
+                s_c[warp][lane] = c_rot;
+                s_sur[warp][lane] = su_r;
+                s_sui[warp][lane] = su_i;
+                s_do[warp][lane] = do_rot;
+            }
+            __syncwarp();
+
+            const unsigned active_mask = __ballot_sync(0xffffffffu, (lane < n_pairs) && (s_do[warp][lane] != 0));
+            if (active_mask != 0u) {
+                any_rot_sweep = 1;
+                // Step 1: Right-multiply A <- A * J and V <- V * J across ALL n_pairs * N entries in parallel!
+                // Because pairs (p_j, q_j) are disjoint, all column pairs update with zero data races.
+                const int total_work = n_pairs * N;
+                if (lane < total_work) {
+                    const int pair_id = lane / N;
+                    const int k = lane - pair_id * N;
+                    if (s_do[warp][pair_id]) {
+                        const int p = s_p[warp][pair_id];
+                        const int q = s_q[warp][pair_id];
+                        const CompT c_rot = s_c[warp][pair_id];
+                        const CompT su_r = s_sur[warp][pair_id];
+                        const CompT su_i = s_sui[warp][pair_id];
+
+                        // V[:, p] = c*V[:, p] - conj(su)*V[:, q], V[:, q] = su*V[:, p] + c*V[:, q]
+                        const CompT vpr = s_vr[warp][k][p], vpi = s_vi[warp][k][p];
+                        const CompT vqr = s_vr[warp][k][q], vqi = s_vi[warp][k][q];
+                        s_vr[warp][k][p] = c_rot * vpr - (su_r * vqr + su_i * vqi);
+                        s_vi[warp][k][p] = c_rot * vpi - (su_r * vqi - su_i * vqr);
+                        s_vr[warp][k][q] = (su_r * vpr - su_i * vpi) + c_rot * vqr;
+                        s_vi[warp][k][q] = (su_r * vpi + su_i * vpr) + c_rot * vqi;
+
+                        // A[:, p] and A[:, q]
+                        const CompT apr = s_ar[warp][k][p], api = s_ai[warp][k][p];
+                        const CompT aqr = s_ar[warp][k][q], aqi = s_ai[warp][k][q];
+                        s_ar[warp][k][p] = c_rot * apr - (su_r * aqr + su_i * aqi);
+                        s_ai[warp][k][p] = c_rot * api - (su_r * aqi - su_i * aqr);
+                        s_ar[warp][k][q] = (su_r * apr - su_i * api) + c_rot * aqr;
+                        s_ai[warp][k][q] = (su_r * api + su_i * apr) + c_rot * aqi;
+                    }
+                }
+                __syncwarp();
+
+                // Step 2: Left-multiply A <- J^H * A across ALL n_pairs * N entries in parallel!
+                // J^H rows: row_p' = c*row_p - su*row_q, row_q' = conj(su)*row_p + c*row_q
+                if (lane < total_work) {
+                    const int pair_id = lane / N;
+                    const int k = lane - pair_id * N;
+                    if (s_do[warp][pair_id]) {
+                        const int p = s_p[warp][pair_id];
+                        const int q = s_q[warp][pair_id];
+                        const CompT c_rot = s_c[warp][pair_id];
+                        const CompT su_r = s_sur[warp][pair_id];
+                        const CompT su_i = s_sui[warp][pair_id];
+
+                        const CompT apr = s_ar[warp][p][k], api = s_ai[warp][p][k];
+                        const CompT aqr = s_ar[warp][q][k], aqi = s_ai[warp][q][k];
+                        // su * a_qk = (su_r*aqr - su_i*aqi) + i*(su_r*aqi + su_i*aqr)
+                        // conj(su) * a_pk = (su_r*apr + su_i*api) + i*(su_r*api - su_i*apr)
+                        s_ar[warp][p][k] = c_rot * apr - (su_r * aqr - su_i * aqi);
+                        s_ai[warp][p][k] = c_rot * api - (su_r * aqi + su_i * aqr);
+                        s_ar[warp][q][k] = (su_r * apr + su_i * api) + c_rot * aqr;
+                        s_ai[warp][q][k] = (su_r * api - su_i * apr) + c_rot * aqi;
+                    }
+                }
+                __syncwarp();
+
+                // Enforce exact zero on annihilated diagonal-imaginary & (p, q) entries
+                if (lane < n_pairs && s_do[warp][lane]) {
+                    const int p = s_p[warp][lane];
+                    const int q = s_q[warp][lane];
+                    s_ai[warp][p][p] = CompT(0);
+                    s_ai[warp][q][q] = CompT(0);
+                    s_ar[warp][p][q] = CompT(0); s_ai[warp][p][q] = CompT(0);
+                    s_ar[warp][q][p] = CompT(0); s_ai[warp][q][p] = CompT(0);
+                }
+                __syncwarp();
+            }
+
+            // Round-robin Brent-Luk tournament shift (top[0] fixed at 0)
+            if (n_pairs > 1) {
+                const int saved_bot0 = bot[0];
+                const int saved_top_last = top[n_pairs - 1];
+                for (int j = n_pairs - 1; j >= 2; --j) top[j] = top[j - 1];
+                top[1] = saved_bot0;
+                for (int j = 0; j < n_pairs - 1; ++j) bot[j] = bot[j + 1];
+                bot[n_pairs - 1] = saved_top_last;
+            }
+        }
+        if (!any_rot_sweep) break;
+    }
+
+    __shared__ int s_order[kWarps][8];
+    if (lane == 0) {
+        for (int i = 0; i < N; ++i) s_order[warp][i] = i;
+        for (int i = 1; i < N; ++i) {
+            const int key = s_order[warp][i];
+            const CompT val = s_ar[warp][key][key];
+            int j = i - 1;
+            while (j >= 0 && s_ar[warp][s_order[warp][j]][s_order[warp][j]] > val) {
+                s_order[warp][j + 1] = s_order[warp][j];
+                --j;
+            }
+            s_order[warp][j + 1] = key;
+        }
+    }
+    __syncwarp();
+
+    RealOut* eb = evals_out + b * N;
+    Z* vb = evecs_out + b * (N * N);
+    if (lane < N) {
+        const int src = s_order[warp][lane];
+        eb[lane] = static_cast<RealOut>(s_ar[warp][src][src]);
+    }
+    for (int idx = lane; idx < N * N; idx += 32) {
+        const int r = idx / N;
+        const int c = idx - r * N;
+        const int src_c = s_order[warp][c];
+        if constexpr (sizeof(Z) == 16) {
+            cplx::internal::cplx_io<Z>::store(vb + idx, cplx::cdouble(s_vr[warp][r][src_c], s_vi[warp][r][src_c]));
+        } else {
+            cplx::internal::cplx_io<Z>::store(vb + idx, cplx::cfloat(static_cast<float>(s_vr[warp][r][src_c]),
+                                                                     static_cast<float>(s_vi[warp][r][src_c])));
+        }
+    }
+}
 
 template <typename Z, typename RealOut, int kWarps = 4>
 __global__ void hermitian_eigh_warp_kernel(const Z* __restrict__ A_in,
@@ -1767,6 +1972,21 @@ CPLX_API int32_t cplx_hermitian_eigh(const cplx_tensor_desc_t* A,
     const unsigned int blocks = static_cast<unsigned int>((B + kWarps - 1) / kWarps);
     return dispatch_cplx(A->dtype, [&](auto ztag) {
         using Z = decltype(ztag);
+        if (N >= 2 && N <= 8) {
+            if (out_evals->dtype == CPLX_DTYPE_F64) {
+                hermitian_eigh_brent_luk_kernel<Z, double, kWarps><<<blocks, threads, 0, stream>>>(
+                    reinterpret_cast<const Z*>(A->data), reinterpret_cast<double*>(out_evals->data),
+                    reinterpret_cast<Z*>(out_evecs->data), B, static_cast<int>(N), sweeps);
+            } else if (out_evals->dtype == CPLX_DTYPE_F32) {
+                hermitian_eigh_brent_luk_kernel<Z, float, kWarps><<<blocks, threads, 0, stream>>>(
+                    reinterpret_cast<const Z*>(A->data), reinterpret_cast<float*>(out_evals->data),
+                    reinterpret_cast<Z*>(out_evecs->data), B, static_cast<int>(N), sweeps);
+            } else {
+                return cplx::internal::fail("hermitian_eigh out_evals must be f32 or f64");
+            }
+            const cudaError_t err = cudaGetLastError();
+            return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "hermitian_eigh_brent_luk_kernel");
+        }
         if (out_evals->dtype == CPLX_DTYPE_F64) {
             hermitian_eigh_warp_kernel<Z, double, kWarps><<<blocks, threads, 0, stream>>>(
                 reinterpret_cast<const Z*>(A->data), reinterpret_cast<double*>(out_evals->data),
@@ -1884,6 +2104,652 @@ CPLX_API int32_t cplx_spectral_filter_1d_fused(const cplx_tensor_desc_t* x,
         const cudaError_t err = cudaGetLastError();
         return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "spectral_filter_1d_fused_kernel");
     });
+}
+
+}  // extern "C"
+
+// =========================================================================
+// 11. 2D & 3D Exponential-of-Semicircle (ES) Bin-Sorted Shared-Memory NUFFT
+// =========================================================================
+
+namespace {
+
+__device__ __forceinline__ float es_window_f(float u, float beta) {
+    const float a = 1.0f - u * u;
+    return (a > 0.0f) ? __expf(beta * (sqrtf(a) - 1.0f)) : 0.0f;
+}
+
+template <typename Z>
+__global__ void nufft2d_es_interp_smem_kernel(const Z* __restrict__ grid,
+                                              const float* __restrict__ traj_yx,
+                                              const int32_t* __restrict__ pt_order,
+                                              const int32_t* __restrict__ bin_offsets,
+                                              Z* __restrict__ out_vals,
+                                              int64_t B,
+                                              int Hg,
+                                              int Wg,
+                                              int64_t M,
+                                              int J,
+                                              float beta,
+                                              int tile_h,
+                                              int tile_w,
+                                              int nbx) {
+    const int bin_idx = blockIdx.x;
+    const int64_t b = blockIdx.y;
+    const int p_start = bin_offsets[bin_idx];
+    const int p_end = bin_offsets[bin_idx + 1];
+    if (p_start >= p_end) return;
+
+    const int by = bin_idx / nbx;
+    const int bx = bin_idx - by * nbx;
+    const int halo = (J + 1) >> 1;
+    const int sh = tile_h + 2 * halo;
+    const int sw = tile_w + 2 * halo;
+    const int y_origin = by * tile_h - halo;
+    const int x_origin = bx * tile_w - halo;
+
+    extern __shared__ float smem[];
+    float* s_re = smem;
+    float* s_im = smem + sh * sw;
+
+    const Z* g_b = grid + b * (static_cast<int64_t>(Hg) * Wg);
+    const int n_tile = sh * sw;
+    for (int idx = threadIdx.x; idx < n_tile; idx += blockDim.x) {
+        const int ly = idx / sw;
+        const int lx = idx - ly * sw;
+        const int gy = wrap_coord(y_origin + ly, Hg);
+        const int gx = wrap_coord(x_origin + lx, Wg);
+        const auto gv = cplx::internal::cplx_io<Z>::load(g_b + static_cast<int64_t>(gy) * Wg + gx);
+        s_re[idx] = static_cast<float>(gv.re);
+        s_im[idx] = static_cast<float>(gv.im);
+    }
+    __syncthreads();
+
+    const float half_j = 0.5f * static_cast<float>(J);
+    const float inv_hj = 1.0f / half_j;
+    Z* out_b = out_vals + b * M;
+
+    for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
+        const int m = pt_order[p];
+        const float py = traj_yx[m * 2 + 0];
+        const float px = traj_yx[m * 2 + 1];
+        const int cy0 = static_cast<int>(ceilf(py - half_j));
+        const int cx0 = static_cast<int>(ceilf(px - half_j));
+        const int ly0 = cy0 - y_origin;
+        const int lx0 = cx0 - x_origin;
+
+        float wy[8], wx[8];
+        for (int k = 0; k < J; ++k) {
+            wy[k] = es_window_f((static_cast<float>(cy0 + k) - py) * inv_hj, beta);
+            wx[k] = es_window_f((static_cast<float>(cx0 + k) - px) * inv_hj, beta);
+        }
+
+        float acc_r = 0.0f, acc_i = 0.0f;
+        for (int ky = 0; ky < J; ++ky) {
+            const int row_off = (ly0 + ky) * sw + lx0;
+            float rr = 0.0f, ri = 0.0f;
+            for (int kx = 0; kx < J; ++kx) {
+                const float w = wx[kx];
+                rr = fmaf(s_re[row_off + kx], w, rr);
+                ri = fmaf(s_im[row_off + kx], w, ri);
+            }
+            acc_r = fmaf(rr, wy[ky], acc_r);
+            acc_i = fmaf(ri, wy[ky], acc_i);
+        }
+        cplx::internal::cplx_io<Z>::store(out_b + m, cplx::cfloat(acc_r, acc_i));
+    }
+}
+
+template <typename Z>
+__global__ void nufft2d_es_spread_smem_kernel(const Z* __restrict__ vals,
+                                              const float* __restrict__ traj_yx,
+                                              const int32_t* __restrict__ pt_order,
+                                              const int32_t* __restrict__ bin_offsets,
+                                              float* __restrict__ grid_f32,
+                                              int64_t B,
+                                              int Hg,
+                                              int Wg,
+                                              int64_t M,
+                                              int J,
+                                              float beta,
+                                              int tile_h,
+                                              int tile_w,
+                                              int nbx) {
+    const int bin_idx = blockIdx.x;
+    const int64_t b = blockIdx.y;
+    const int p_start = bin_offsets[bin_idx];
+    const int p_end = bin_offsets[bin_idx + 1];
+    if (p_start >= p_end) return;
+
+    const int by = bin_idx / nbx;
+    const int bx = bin_idx - by * nbx;
+    const int halo = (J + 1) >> 1;
+    const int sh = tile_h + 2 * halo;
+    const int sw = tile_w + 2 * halo;
+    const int y_origin = by * tile_h - halo;
+    const int x_origin = bx * tile_w - halo;
+
+    extern __shared__ float smem[];
+    float* s_re = smem;
+    float* s_im = smem + sh * sw;
+
+    const int n_tile = sh * sw;
+    for (int idx = threadIdx.x; idx < n_tile; idx += blockDim.x) {
+        s_re[idx] = 0.0f;
+        s_im[idx] = 0.0f;
+    }
+    __syncthreads();
+
+    const float half_j = 0.5f * static_cast<float>(J);
+    const float inv_hj = 1.0f / half_j;
+    const Z* vals_b = vals + b * M;
+
+    for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
+        const int m = pt_order[p];
+        const auto vv = cplx::internal::cplx_io<Z>::load(vals_b + m);
+        const float vr = static_cast<float>(vv.re), vi = static_cast<float>(vv.im);
+        const float py = traj_yx[m * 2 + 0];
+        const float px = traj_yx[m * 2 + 1];
+        const int cy0 = static_cast<int>(ceilf(py - half_j));
+        const int cx0 = static_cast<int>(ceilf(px - half_j));
+        const int ly0 = cy0 - y_origin;
+        const int lx0 = cx0 - x_origin;
+
+        float wy[8], wx[8];
+        for (int k = 0; k < J; ++k) {
+            wy[k] = es_window_f((static_cast<float>(cy0 + k) - py) * inv_hj, beta);
+            wx[k] = es_window_f((static_cast<float>(cx0 + k) - px) * inv_hj, beta);
+        }
+
+        for (int ky = 0; ky < J; ++ky) {
+            const int row_off = (ly0 + ky) * sw + lx0;
+            const float vr_y = vr * wy[ky];
+            const float vi_y = vi * wy[ky];
+            for (int kx = 0; kx < J; ++kx) {
+                const float w = wx[kx];
+                atomicAdd(s_re + row_off + kx, vr_y * w);
+                atomicAdd(s_im + row_off + kx, vi_y * w);
+            }
+        }
+    }
+    __syncthreads();
+
+    float* g_b = grid_f32 + b * (static_cast<int64_t>(Hg) * Wg * 2);
+    for (int idx = threadIdx.x; idx < n_tile; idx += blockDim.x) {
+        const float sr = s_re[idx];
+        const float si = s_im[idx];
+        if (sr != 0.0f || si != 0.0f) {
+            const int ly = idx / sw;
+            const int lx = idx - ly * sw;
+            const int gy = wrap_coord(y_origin + ly, Hg);
+            const int gx = wrap_coord(x_origin + lx, Wg);
+            float* dst = g_b + (static_cast<int64_t>(gy) * Wg + gx) * 2;
+            atomicAdd(dst + 0, sr);
+            atomicAdd(dst + 1, si);
+        }
+    }
+}
+
+template <typename Z>
+__global__ void nufft3d_es_interp_smem_kernel(const Z* __restrict__ grid,
+                                              const float* __restrict__ traj_zyx,
+                                              const int32_t* __restrict__ pt_order,
+                                              const int32_t* __restrict__ bin_offsets,
+                                              Z* __restrict__ out_vals,
+                                              int64_t B,
+                                              int Dg,
+                                              int Hg,
+                                              int Wg,
+                                              int64_t M,
+                                              int J,
+                                              float beta,
+                                              int tile_d,
+                                              int tile_h,
+                                              int tile_w,
+                                              int nby,
+                                              int nbx) {
+    const int bin_idx = blockIdx.x;
+    const int64_t b = blockIdx.y;
+    const int p_start = bin_offsets[bin_idx];
+    const int p_end = bin_offsets[bin_idx + 1];
+    if (p_start >= p_end) return;
+
+    const int nbyx = nby * nbx;
+    const int bz = bin_idx / nbyx;
+    const int rem = bin_idx - bz * nbyx;
+    const int by = rem / nbx;
+    const int bx = rem - by * nbx;
+
+    const int halo = (J + 1) >> 1;
+    const int sd = tile_d + 2 * halo;
+    const int sh = tile_h + 2 * halo;
+    const int sw = tile_w + 2 * halo;
+    const int z_origin = bz * tile_d - halo;
+    const int y_origin = by * tile_h - halo;
+    const int x_origin = bx * tile_w - halo;
+
+    extern __shared__ float smem[];
+    const int n_tile = sd * sh * sw;
+    float* s_re = smem;
+    float* s_im = smem + n_tile;
+
+    const int64_t plane_stride = static_cast<int64_t>(Hg) * Wg;
+    const Z* g_b = grid + b * (static_cast<int64_t>(Dg) * plane_stride);
+    const int shw = sh * sw;
+    for (int idx = threadIdx.x; idx < n_tile; idx += blockDim.x) {
+        const int lz = idx / shw;
+        const int r2 = idx - lz * shw;
+        const int ly = r2 / sw;
+        const int lx = r2 - ly * sw;
+        const int gz = wrap_coord(z_origin + lz, Dg);
+        const int gy = wrap_coord(y_origin + ly, Hg);
+        const int gx = wrap_coord(x_origin + lx, Wg);
+        const auto gv = cplx::internal::cplx_io<Z>::load(g_b + static_cast<int64_t>(gz) * plane_stride + static_cast<int64_t>(gy) * Wg + gx);
+        s_re[idx] = static_cast<float>(gv.re);
+        s_im[idx] = static_cast<float>(gv.im);
+    }
+    __syncthreads();
+
+    const float half_j = 0.5f * static_cast<float>(J);
+    const float inv_hj = 1.0f / half_j;
+    Z* out_b = out_vals + b * M;
+
+    for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
+        const int m = pt_order[p];
+        const float pz = traj_zyx[m * 3 + 0];
+        const float py = traj_zyx[m * 3 + 1];
+        const float px = traj_zyx[m * 3 + 2];
+        const int cz0 = static_cast<int>(ceilf(pz - half_j));
+        const int cy0 = static_cast<int>(ceilf(py - half_j));
+        const int cx0 = static_cast<int>(ceilf(px - half_j));
+        const int lz0 = cz0 - z_origin;
+        const int ly0 = cy0 - y_origin;
+        const int lx0 = cx0 - x_origin;
+
+        float wz[8], wy[8], wx[8];
+        for (int k = 0; k < J; ++k) {
+            wz[k] = es_window_f((static_cast<float>(cz0 + k) - pz) * inv_hj, beta);
+            wy[k] = es_window_f((static_cast<float>(cy0 + k) - py) * inv_hj, beta);
+            wx[k] = es_window_f((static_cast<float>(cx0 + k) - px) * inv_hj, beta);
+        }
+
+        float acc_r = 0.0f, acc_i = 0.0f;
+        for (int kz = 0; kz < J; ++kz) {
+            const int z_off = (lz0 + kz) * shw;
+            float sl_r = 0.0f, sl_i = 0.0f;
+            for (int ky = 0; ky < J; ++ky) {
+                const int row_off = z_off + (ly0 + ky) * sw + lx0;
+                float rr = 0.0f, ri = 0.0f;
+                for (int kx = 0; kx < J; ++kx) {
+                    const float w = wx[kx];
+                    rr = fmaf(s_re[row_off + kx], w, rr);
+                    ri = fmaf(s_im[row_off + kx], w, ri);
+                }
+                sl_r = fmaf(rr, wy[ky], sl_r);
+                sl_i = fmaf(ri, wy[ky], sl_i);
+            }
+            acc_r = fmaf(sl_r, wz[kz], acc_r);
+            acc_i = fmaf(sl_i, wz[kz], acc_i);
+        }
+        cplx::internal::cplx_io<Z>::store(out_b + m, cplx::cfloat(acc_r, acc_i));
+    }
+}
+
+template <typename Z>
+__global__ void nufft3d_es_spread_smem_kernel(const Z* __restrict__ vals,
+                                              const float* __restrict__ traj_zyx,
+                                              const int32_t* __restrict__ pt_order,
+                                              const int32_t* __restrict__ bin_offsets,
+                                              float* __restrict__ grid_f32,
+                                              int64_t B,
+                                              int Dg,
+                                              int Hg,
+                                              int Wg,
+                                              int64_t M,
+                                              int J,
+                                              float beta,
+                                              int tile_d,
+                                              int tile_h,
+                                              int tile_w,
+                                              int nby,
+                                              int nbx) {
+    const int bin_idx = blockIdx.x;
+    const int64_t b = blockIdx.y;
+    const int p_start = bin_offsets[bin_idx];
+    const int p_end = bin_offsets[bin_idx + 1];
+    if (p_start >= p_end) return;
+
+    const int nbyx = nby * nbx;
+    const int bz = bin_idx / nbyx;
+    const int rem = bin_idx - bz * nbyx;
+    const int by = rem / nbx;
+    const int bx = rem - by * nbx;
+
+    const int halo = (J + 1) >> 1;
+    const int sd = tile_d + 2 * halo;
+    const int sh = tile_h + 2 * halo;
+    const int sw = tile_w + 2 * halo;
+    const int z_origin = bz * tile_d - halo;
+    const int y_origin = by * tile_h - halo;
+    const int x_origin = bx * tile_w - halo;
+
+    extern __shared__ float smem[];
+    const int n_tile = sd * sh * sw;
+    float* s_re = smem;
+    float* s_im = smem + n_tile;
+
+    for (int idx = threadIdx.x; idx < n_tile; idx += blockDim.x) {
+        s_re[idx] = 0.0f;
+        s_im[idx] = 0.0f;
+    }
+    __syncthreads();
+
+    const float half_j = 0.5f * static_cast<float>(J);
+    const float inv_hj = 1.0f / half_j;
+    const Z* vals_b = vals + b * M;
+    const int shw = sh * sw;
+
+    for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
+        const int m = pt_order[p];
+        const auto vv = cplx::internal::cplx_io<Z>::load(vals_b + m);
+        const float vr = static_cast<float>(vv.re), vi = static_cast<float>(vv.im);
+        const float pz = traj_zyx[m * 3 + 0];
+        const float py = traj_zyx[m * 3 + 1];
+        const float px = traj_zyx[m * 3 + 2];
+        const int cz0 = static_cast<int>(ceilf(pz - half_j));
+        const int cy0 = static_cast<int>(ceilf(py - half_j));
+        const int cx0 = static_cast<int>(ceilf(px - half_j));
+        const int lz0 = cz0 - z_origin;
+        const int ly0 = cy0 - y_origin;
+        const int lx0 = cx0 - x_origin;
+
+        float wz[8], wy[8], wx[8];
+        for (int k = 0; k < J; ++k) {
+            wz[k] = es_window_f((static_cast<float>(cz0 + k) - pz) * inv_hj, beta);
+            wy[k] = es_window_f((static_cast<float>(cy0 + k) - py) * inv_hj, beta);
+            wx[k] = es_window_f((static_cast<float>(cx0 + k) - px) * inv_hj, beta);
+        }
+
+        for (int kz = 0; kz < J; ++kz) {
+            const int z_off = (lz0 + kz) * shw;
+            const float vr_z = vr * wz[kz];
+            const float vi_z = vi * wz[kz];
+            for (int ky = 0; ky < J; ++ky) {
+                const int row_off = z_off + (ly0 + ky) * sw + lx0;
+                const float vr_zy = vr_z * wy[ky];
+                const float vi_zy = vi_z * wy[ky];
+                for (int kx = 0; kx < J; ++kx) {
+                    const float w = wx[kx];
+                    atomicAdd(s_re + row_off + kx, vr_zy * w);
+                    atomicAdd(s_im + row_off + kx, vi_zy * w);
+                }
+            }
+        }
+    }
+    __syncthreads();
+
+    const int64_t plane_stride = static_cast<int64_t>(Hg) * Wg * 2;
+    float* g_b = grid_f32 + b * (static_cast<int64_t>(Dg) * plane_stride);
+    for (int idx = threadIdx.x; idx < n_tile; idx += blockDim.x) {
+        const float sr = s_re[idx];
+        const float si = s_im[idx];
+        if (sr != 0.0f || si != 0.0f) {
+            const int lz = idx / shw;
+            const int r2 = idx - lz * shw;
+            const int ly = r2 / sw;
+            const int lx = r2 - ly * sw;
+            const int gz = wrap_coord(z_origin + lz, Dg);
+            const int gy = wrap_coord(y_origin + ly, Hg);
+            const int gx = wrap_coord(x_origin + lx, Wg);
+            float* dst = g_b + static_cast<int64_t>(gz) * plane_stride + (static_cast<int64_t>(gy) * Wg + gx) * 2;
+            atomicAdd(dst + 0, sr);
+            atomicAdd(dst + 1, si);
+        }
+    }
+}
+
+}  // namespace
+
+extern "C" {
+
+CPLX_API int32_t cplx_nufft2d_es_interp_smem(const cplx_tensor_desc_t* grid,
+                                             const cplx_tensor_desc_t* traj_yx,
+                                             const cplx_tensor_desc_t* pt_order,
+                                             const cplx_tensor_desc_t* bin_offsets,
+                                             const cplx_tensor_desc_t* out_vals,
+                                             int32_t J,
+                                             float beta,
+                                             int32_t tile_h,
+                                             int32_t tile_w,
+                                             void* stream_ptr) {
+    int64_t ng = 0, nt = 0, np = 0, nb = 0, no = 0;
+    if (!cplx::internal::validate_contiguous_tensor(grid, "grid", ng) ||
+        !cplx::internal::validate_contiguous_tensor(traj_yx, "traj_yx", nt) ||
+        !cplx::internal::validate_contiguous_tensor(pt_order, "pt_order", np) ||
+        !cplx::internal::validate_contiguous_tensor(bin_offsets, "bin_offsets", nb) ||
+        !cplx::internal::validate_contiguous_tensor(out_vals, "out_vals", no)) return -1;
+    if (grid->ndim != 3 || traj_yx->ndim != 2 || traj_yx->shape[1] != 2 || traj_yx->dtype != CPLX_DTYPE_F32 ||
+        pt_order->dtype != CPLX_DTYPE_I32 || bin_offsets->dtype != CPLX_DTYPE_I32 ||
+        out_vals->ndim != 2 || out_vals->shape[0] != grid->shape[0] || out_vals->shape[1] != traj_yx->shape[0] ||
+        np != traj_yx->shape[0] || grid->dtype != out_vals->dtype || J < 2 || J > 8 || tile_h <= 0 || tile_w <= 0) {
+        return cplx::internal::fail("nufft2d_es_interp_smem shape/dtype/J/tile mismatch");
+    }
+    if (no == 0) return 0;
+    const int64_t B = grid->shape[0], M = traj_yx->shape[0];
+    const int Hg = static_cast<int>(grid->shape[1]), Wg = static_cast<int>(grid->shape[2]);
+    const int nby = (Hg + tile_h - 1) / tile_h;
+    const int nbx = (Wg + tile_w - 1) / tile_w;
+    const int num_bins = nby * nbx;
+    if (nb != num_bins + 1) return cplx::internal::fail("nufft2d_es_interp_smem bin_offsets length mismatch");
+    const int halo = (J + 1) >> 1;
+    const size_t smem_bytes = static_cast<size_t>(tile_h + 2 * halo) * static_cast<size_t>(tile_w + 2 * halo) * 2 * sizeof(float);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const dim3 grd(static_cast<unsigned int>(num_bins), static_cast<unsigned int>(B));
+    return dispatch_cplx(grid->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        nufft2d_es_interp_smem_kernel<Z><<<grd, 256, smem_bytes, stream>>>(
+            reinterpret_cast<const Z*>(grid->data), reinterpret_cast<const float*>(traj_yx->data),
+            reinterpret_cast<const int32_t*>(pt_order->data), reinterpret_cast<const int32_t*>(bin_offsets->data),
+            reinterpret_cast<Z*>(out_vals->data), B, Hg, Wg, M, J, beta, tile_h, tile_w, nbx);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "nufft2d_es_interp_smem_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_nufft2d_es_spread_smem(const cplx_tensor_desc_t* vals,
+                                             const cplx_tensor_desc_t* traj_yx,
+                                             const cplx_tensor_desc_t* pt_order,
+                                             const cplx_tensor_desc_t* bin_offsets,
+                                             const cplx_tensor_desc_t* out_grid,
+                                             int32_t J,
+                                             float beta,
+                                             int32_t tile_h,
+                                             int32_t tile_w,
+                                             void* stream_ptr) {
+    int64_t nv = 0, nt = 0, np = 0, nb = 0, ng = 0;
+    if (!cplx::internal::validate_contiguous_tensor(vals, "vals", nv) ||
+        !cplx::internal::validate_contiguous_tensor(traj_yx, "traj_yx", nt) ||
+        !cplx::internal::validate_contiguous_tensor(pt_order, "pt_order", np) ||
+        !cplx::internal::validate_contiguous_tensor(bin_offsets, "bin_offsets", nb) ||
+        !cplx::internal::validate_contiguous_tensor(out_grid, "out_grid", ng)) return -1;
+    if (vals->ndim != 2 || traj_yx->ndim != 2 || traj_yx->shape[1] != 2 || traj_yx->dtype != CPLX_DTYPE_F32 ||
+        pt_order->dtype != CPLX_DTYPE_I32 || bin_offsets->dtype != CPLX_DTYPE_I32 ||
+        out_grid->ndim != 3 || out_grid->shape[0] != vals->shape[0] || vals->shape[1] != traj_yx->shape[0] ||
+        np != traj_yx->shape[0] || vals->dtype != out_grid->dtype || J < 2 || J > 8 || tile_h <= 0 || tile_w <= 0) {
+        return cplx::internal::fail("nufft2d_es_spread_smem shape/dtype/J/tile mismatch");
+    }
+    if (ng == 0) return 0;
+    const int64_t B = vals->shape[0], M = traj_yx->shape[0];
+    const int Hg = static_cast<int>(out_grid->shape[1]), Wg = static_cast<int>(out_grid->shape[2]);
+    const int nby = (Hg + tile_h - 1) / tile_h;
+    const int nbx = (Wg + tile_w - 1) / tile_w;
+    const int num_bins = nby * nbx;
+    if (nb != num_bins + 1) return cplx::internal::fail("nufft2d_es_spread_smem bin_offsets length mismatch");
+    const int halo = (J + 1) >> 1;
+    const size_t smem_bytes = static_cast<size_t>(tile_h + 2 * halo) * static_cast<size_t>(tile_w + 2 * halo) * 2 * sizeof(float);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const dim3 grd(static_cast<unsigned int>(num_bins), static_cast<unsigned int>(B));
+
+    float* tmp_grid = nullptr;
+    if (out_grid->dtype == CPLX_DTYPE_CFLOAT) {
+        tmp_grid = reinterpret_cast<float*>(out_grid->data);
+        cudaError_t err = cudaMemsetAsync(tmp_grid, 0, static_cast<size_t>(ng) * 2 * sizeof(float), stream);
+        if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft2d_es_spread_memset");
+    } else {
+        cudaError_t err = cudaMallocAsync(&tmp_grid, static_cast<size_t>(ng) * 2 * sizeof(float), stream);
+        if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft2d_es_spread_alloc");
+        err = cudaMemsetAsync(tmp_grid, 0, static_cast<size_t>(ng) * 2 * sizeof(float), stream);
+        if (err != cudaSuccess) { cudaFreeAsync(tmp_grid, stream); return cplx::internal::fail_cuda(err, "nufft2d_es_spread_memset"); }
+    }
+
+    const int32_t rc = dispatch_cplx(vals->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (nv > 0) {
+            nufft2d_es_spread_smem_kernel<Z><<<grd, 256, smem_bytes, stream>>>(
+                reinterpret_cast<const Z*>(vals->data), reinterpret_cast<const float*>(traj_yx->data),
+                reinterpret_cast<const int32_t*>(pt_order->data), reinterpret_cast<const int32_t*>(bin_offsets->data),
+                tmp_grid, B, Hg, Wg, M, J, beta, tile_h, tile_w, nbx);
+            cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft2d_es_spread_smem_kernel");
+        }
+        if (out_grid->dtype != CPLX_DTYPE_CFLOAT) {
+            copy_f32_pairs_kernel<Z><<<grid_for(ng), 256, 0, stream>>>(
+                tmp_grid, reinterpret_cast<Z*>(out_grid->data), ng);
+            cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft2d_es_spread_copy");
+        }
+        return 0;
+    });
+    if (out_grid->dtype != CPLX_DTYPE_CFLOAT) cudaFreeAsync(tmp_grid, stream);
+    return rc;
+}
+
+CPLX_API int32_t cplx_nufft3d_es_interp_smem(const cplx_tensor_desc_t* grid,
+                                             const cplx_tensor_desc_t* traj_zyx,
+                                             const cplx_tensor_desc_t* pt_order,
+                                             const cplx_tensor_desc_t* bin_offsets,
+                                             const cplx_tensor_desc_t* out_vals,
+                                             int32_t J,
+                                             float beta,
+                                             int32_t tile_d,
+                                             int32_t tile_h,
+                                             int32_t tile_w,
+                                             void* stream_ptr) {
+    int64_t ng = 0, nt = 0, np = 0, nb = 0, no = 0;
+    if (!cplx::internal::validate_contiguous_tensor(grid, "grid", ng) ||
+        !cplx::internal::validate_contiguous_tensor(traj_zyx, "traj_zyx", nt) ||
+        !cplx::internal::validate_contiguous_tensor(pt_order, "pt_order", np) ||
+        !cplx::internal::validate_contiguous_tensor(bin_offsets, "bin_offsets", nb) ||
+        !cplx::internal::validate_contiguous_tensor(out_vals, "out_vals", no)) return -1;
+    if (grid->ndim != 4 || traj_zyx->ndim != 2 || traj_zyx->shape[1] != 3 || traj_zyx->dtype != CPLX_DTYPE_F32 ||
+        pt_order->dtype != CPLX_DTYPE_I32 || bin_offsets->dtype != CPLX_DTYPE_I32 ||
+        out_vals->ndim != 2 || out_vals->shape[0] != grid->shape[0] || out_vals->shape[1] != traj_zyx->shape[0] ||
+        np != traj_zyx->shape[0] || grid->dtype != out_vals->dtype || J < 2 || J > 8 ||
+        tile_d <= 0 || tile_h <= 0 || tile_w <= 0) {
+        return cplx::internal::fail("nufft3d_es_interp_smem shape/dtype/J/tile mismatch");
+    }
+    if (no == 0) return 0;
+    const int64_t B = grid->shape[0], M = traj_zyx->shape[0];
+    const int Dg = static_cast<int>(grid->shape[1]), Hg = static_cast<int>(grid->shape[2]), Wg = static_cast<int>(grid->shape[3]);
+    const int nbz = (Dg + tile_d - 1) / tile_d;
+    const int nby = (Hg + tile_h - 1) / tile_h;
+    const int nbx = (Wg + tile_w - 1) / tile_w;
+    const int num_bins = nbz * nby * nbx;
+    if (nb != num_bins + 1) return cplx::internal::fail("nufft3d_es_interp_smem bin_offsets length mismatch");
+    const int halo = (J + 1) >> 1;
+    const size_t smem_bytes = static_cast<size_t>(tile_d + 2 * halo) * static_cast<size_t>(tile_h + 2 * halo) *
+                              static_cast<size_t>(tile_w + 2 * halo) * 2 * sizeof(float);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const dim3 grd(static_cast<unsigned int>(num_bins), static_cast<unsigned int>(B));
+    return dispatch_cplx(grid->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (smem_bytes > 48u * 1024u) {
+            cudaFuncSetAttribute(nufft3d_es_interp_smem_kernel<Z>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                 static_cast<int>(smem_bytes));
+        }
+        nufft3d_es_interp_smem_kernel<Z><<<grd, 256, smem_bytes, stream>>>(
+            reinterpret_cast<const Z*>(grid->data), reinterpret_cast<const float*>(traj_zyx->data),
+            reinterpret_cast<const int32_t*>(pt_order->data), reinterpret_cast<const int32_t*>(bin_offsets->data),
+            reinterpret_cast<Z*>(out_vals->data), B, Dg, Hg, Wg, M, J, beta, tile_d, tile_h, tile_w, nby, nbx);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "nufft3d_es_interp_smem_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_nufft3d_es_spread_smem(const cplx_tensor_desc_t* vals,
+                                             const cplx_tensor_desc_t* traj_zyx,
+                                             const cplx_tensor_desc_t* pt_order,
+                                             const cplx_tensor_desc_t* bin_offsets,
+                                             const cplx_tensor_desc_t* out_grid,
+                                             int32_t J,
+                                             float beta,
+                                             int32_t tile_d,
+                                             int32_t tile_h,
+                                             int32_t tile_w,
+                                             void* stream_ptr) {
+    int64_t nv = 0, nt = 0, np = 0, nb = 0, ng = 0;
+    if (!cplx::internal::validate_contiguous_tensor(vals, "vals", nv) ||
+        !cplx::internal::validate_contiguous_tensor(traj_zyx, "traj_zyx", nt) ||
+        !cplx::internal::validate_contiguous_tensor(pt_order, "pt_order", np) ||
+        !cplx::internal::validate_contiguous_tensor(bin_offsets, "bin_offsets", nb) ||
+        !cplx::internal::validate_contiguous_tensor(out_grid, "out_grid", ng)) return -1;
+    if (vals->ndim != 2 || traj_zyx->ndim != 2 || traj_zyx->shape[1] != 3 || traj_zyx->dtype != CPLX_DTYPE_F32 ||
+        pt_order->dtype != CPLX_DTYPE_I32 || bin_offsets->dtype != CPLX_DTYPE_I32 ||
+        out_grid->ndim != 4 || out_grid->shape[0] != vals->shape[0] || vals->shape[1] != traj_zyx->shape[0] ||
+        np != traj_zyx->shape[0] || vals->dtype != out_grid->dtype || J < 2 || J > 8 ||
+        tile_d <= 0 || tile_h <= 0 || tile_w <= 0) {
+        return cplx::internal::fail("nufft3d_es_spread_smem shape/dtype/J/tile mismatch");
+    }
+    if (ng == 0) return 0;
+    const int64_t B = vals->shape[0], M = traj_zyx->shape[0];
+    const int Dg = static_cast<int>(out_grid->shape[1]), Hg = static_cast<int>(out_grid->shape[2]), Wg = static_cast<int>(out_grid->shape[3]);
+    const int nbz = (Dg + tile_d - 1) / tile_d;
+    const int nby = (Hg + tile_h - 1) / tile_h;
+    const int nbx = (Wg + tile_w - 1) / tile_w;
+    const int num_bins = nbz * nby * nbx;
+    if (nb != num_bins + 1) return cplx::internal::fail("nufft3d_es_spread_smem bin_offsets length mismatch");
+    const int halo = (J + 1) >> 1;
+    const size_t smem_bytes = static_cast<size_t>(tile_d + 2 * halo) * static_cast<size_t>(tile_h + 2 * halo) *
+                              static_cast<size_t>(tile_w + 2 * halo) * 2 * sizeof(float);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const dim3 grd(static_cast<unsigned int>(num_bins), static_cast<unsigned int>(B));
+
+    float* tmp_grid = nullptr;
+    if (out_grid->dtype == CPLX_DTYPE_CFLOAT) {
+        tmp_grid = reinterpret_cast<float*>(out_grid->data);
+        cudaError_t err = cudaMemsetAsync(tmp_grid, 0, static_cast<size_t>(ng) * 2 * sizeof(float), stream);
+        if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft3d_es_spread_memset");
+    } else {
+        cudaError_t err = cudaMallocAsync(&tmp_grid, static_cast<size_t>(ng) * 2 * sizeof(float), stream);
+        if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft3d_es_spread_alloc");
+        err = cudaMemsetAsync(tmp_grid, 0, static_cast<size_t>(ng) * 2 * sizeof(float), stream);
+        if (err != cudaSuccess) { cudaFreeAsync(tmp_grid, stream); return cplx::internal::fail_cuda(err, "nufft3d_es_spread_memset"); }
+    }
+
+    const int32_t rc = dispatch_cplx(vals->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (nv > 0) {
+            if (smem_bytes > 48u * 1024u) {
+                cudaFuncSetAttribute(nufft3d_es_spread_smem_kernel<Z>, cudaFuncAttributeMaxDynamicSharedMemorySize,
+                                     static_cast<int>(smem_bytes));
+            }
+            nufft3d_es_spread_smem_kernel<Z><<<grd, 256, smem_bytes, stream>>>(
+                reinterpret_cast<const Z*>(vals->data), reinterpret_cast<const float*>(traj_zyx->data),
+                reinterpret_cast<const int32_t*>(pt_order->data), reinterpret_cast<const int32_t*>(bin_offsets->data),
+                tmp_grid, B, Dg, Hg, Wg, M, J, beta, tile_d, tile_h, tile_w, nby, nbx);
+            cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft3d_es_spread_smem_kernel");
+        }
+        if (out_grid->dtype != CPLX_DTYPE_CFLOAT) {
+            copy_f32_pairs_kernel<Z><<<grid_for(ng), 256, 0, stream>>>(
+                tmp_grid, reinterpret_cast<Z*>(out_grid->data), ng);
+            cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft3d_es_spread_copy");
+        }
+        return 0;
+    });
+    if (out_grid->dtype != CPLX_DTYPE_CFLOAT) cudaFreeAsync(tmp_grid, stream);
+    return rc;
 }
 
 }  // extern "C"

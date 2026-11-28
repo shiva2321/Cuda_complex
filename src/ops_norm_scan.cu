@@ -762,6 +762,274 @@ __global__ void diag_scan_bwd_t_outer_coalesced_kernel(const Z* __restrict__ a,
     }
 }
 
+struct alignas(32) ScanTileState {
+    int32_t status;  // 0 = INVALID, 1 = AGGREGATE, 2 = PREFIX
+    float ar, ai, ur, ui;
+    float pad0, pad1, pad2;
+};
+
+template <typename Z, bool TInner, int kThreads = 256, int kItems = 4>
+__global__ void diag_scan_fwd_decoupled_kernel(const Z* __restrict__ a,
+                                               const Z* __restrict__ u,
+                                               const Z* __restrict__ h0_opt,
+                                               Z* __restrict__ out_h,
+                                               ScanTileState* __restrict__ states,
+                                               int32_t* __restrict__ tile_counters,
+                                               int64_t B,
+                                               int64_t T,
+                                               int64_t D,
+                                               int64_t num_tiles) {
+    using BlockScan = cub::BlockScan<AffinePair, kThreads>;
+    __shared__ typename BlockScan::TempStorage temp_storage;
+    __shared__ int64_t s_tile_id;
+    __shared__ AffinePair s_excl_prefix;
+
+    const int64_t lane = blockIdx.y;
+    if (lane >= B * D) return;
+    if (threadIdx.x == 0) {
+        s_tile_id = static_cast<int64_t>(atomicAdd(tile_counters + lane, 1));
+    }
+    __syncthreads();
+    const int64_t tile_id = s_tile_id;
+    if (tile_id >= num_tiles) return;
+
+    const int64_t b = lane / D;
+    const int64_t d = lane - b * D;
+    const int64_t stride_t = TInner ? 1 : D;
+    const int64_t base = TInner ? (lane * T) : ((b * T) * D + d);
+    const int64_t t_tile = tile_id * (kThreads * kItems);
+    const int64_t t_base = t_tile + static_cast<int64_t>(threadIdx.x) * kItems;
+
+    AffinePair local[kItems];
+    AffinePair thread_agg{1.0f, 0.0f, 0.0f, 0.0f};
+    const AffineCompose op{};
+    #pragma unroll
+    for (int i = 0; i < kItems; ++i) {
+        const int64_t t = t_base + i;
+        AffinePair item{1.0f, 0.0f, 0.0f, 0.0f};
+        if (t < T) {
+            const int64_t idx = base + t * stride_t;
+            const auto av = cplx::internal::cplx_io<Z>::load(a + idx);
+            const auto uv = cplx::internal::cplx_io<Z>::load(u + idx);
+            item = AffinePair{static_cast<float>(av.re), static_cast<float>(av.im),
+                              static_cast<float>(uv.re), static_cast<float>(uv.im)};
+        }
+        thread_agg = (i == 0) ? item : op(thread_agg, item);
+        local[i] = thread_agg;
+    }
+
+    AffinePair block_excl{};
+    AffinePair block_agg{};
+    BlockScan(temp_storage).ExclusiveScan(thread_agg, block_excl, AffinePair{1.0f, 0.0f, 0.0f, 0.0f}, op, block_agg);
+
+    if (threadIdx.x == 0) {
+        ScanTileState* lane_states = states + lane * num_tiles;
+        if (tile_id == 0) {
+            AffinePair init_p{1.0f, 0.0f, 0.0f, 0.0f};
+            if (h0_opt != nullptr) {
+                const auto h0v = cplx::internal::cplx_io<Z>::load(h0_opt + lane);
+                init_p.ur = static_cast<float>(h0v.re);
+                init_p.ui = static_cast<float>(h0v.im);
+            }
+            const AffinePair inc = op(init_p, block_agg);
+            lane_states[0].ar = inc.ar;
+            lane_states[0].ai = inc.ai;
+            lane_states[0].ur = inc.ur;
+            lane_states[0].ui = inc.ui;
+            __threadfence();
+            atomicExch(&lane_states[0].status, 2);
+            s_excl_prefix = init_p;
+        } else {
+            lane_states[tile_id].ar = block_agg.ar;
+            lane_states[tile_id].ai = block_agg.ai;
+            lane_states[tile_id].ur = block_agg.ur;
+            lane_states[tile_id].ui = block_agg.ui;
+            __threadfence();
+            atomicExch(&lane_states[tile_id].status, 1);
+
+            // Decoupled look-back across preceding tiles
+            AffinePair running{1.0f, 0.0f, 0.0f, 0.0f};
+            int64_t look = tile_id - 1;
+            while (look >= 0) {
+                int32_t st = 0;
+                do {
+                    st = atomicAdd(&lane_states[look].status, 0);
+                } while (st == 0);
+                __threadfence();
+                const AffinePair prev_val{
+                    lane_states[look].ar, lane_states[look].ai,
+                    lane_states[look].ur, lane_states[look].ui};
+                running = op(prev_val, running);
+                if (st == 2) break;
+                --look;
+            }
+            const AffinePair inc = op(running, block_agg);
+            lane_states[tile_id].ar = inc.ar;
+            lane_states[tile_id].ai = inc.ai;
+            lane_states[tile_id].ur = inc.ur;
+            lane_states[tile_id].ui = inc.ui;
+            __threadfence();
+            atomicExch(&lane_states[tile_id].status, 2);
+            s_excl_prefix = running;
+        }
+    }
+    __syncthreads();
+
+    const AffinePair thread_prefix = op(s_excl_prefix, block_excl);
+    #pragma unroll
+    for (int i = 0; i < kItems; ++i) {
+        const int64_t t = t_base + i;
+        if (t < T) {
+            const AffinePair res = op(thread_prefix, local[i]);
+            cplx::internal::cplx_io<Z>::store(out_h + base + t * stride_t, cplx::cfloat(res.ur, res.ui));
+        }
+    }
+}
+
+template <typename Z, bool TInner, int kThreads = 256, int kItems = 4>
+__global__ void diag_scan_bwd_decoupled_kernel(const Z* __restrict__ a,
+                                               const Z* __restrict__ h_fwd,
+                                               const Z* __restrict__ h0_opt,
+                                               const Z* __restrict__ grad_h,
+                                               Z* __restrict__ grad_a,
+                                               Z* __restrict__ grad_u,
+                                               Z* __restrict__ grad_h0_opt,
+                                               ScanTileState* __restrict__ states,
+                                               int32_t* __restrict__ tile_counters,
+                                               int64_t B,
+                                               int64_t T,
+                                               int64_t D,
+                                               int64_t num_tiles) {
+    using BlockScan = cub::BlockScan<AffinePair, kThreads>;
+    __shared__ typename BlockScan::TempStorage temp_storage;
+    __shared__ int64_t s_tile_id;
+    __shared__ AffinePair s_excl_prefix;
+
+    const int64_t lane = blockIdx.y;
+    if (lane >= B * D) return;
+    if (threadIdx.x == 0) {
+        s_tile_id = static_cast<int64_t>(atomicAdd(tile_counters + lane, 1));
+    }
+    __syncthreads();
+    const int64_t tile_id = s_tile_id;
+    if (tile_id >= num_tiles) return;
+
+    const int64_t b = lane / D;
+    const int64_t d = lane - b * D;
+    const int64_t stride_t = TInner ? 1 : D;
+    const int64_t base = TInner ? (lane * T) : ((b * T) * D + d);
+    const int64_t rev_tile = tile_id * (kThreads * kItems);
+    const int64_t rev_base = rev_tile + static_cast<int64_t>(threadIdx.x) * kItems;
+
+    AffinePair local[kItems];
+    AffinePair thread_agg{1.0f, 0.0f, 0.0f, 0.0f};
+    const AffineCompose op{};
+    #pragma unroll
+    for (int i = 0; i < kItems; ++i) {
+        const int64_t rev_t = rev_base + i;
+        AffinePair item{1.0f, 0.0f, 0.0f, 0.0f};
+        if (rev_t < T) {
+            const int64_t t = (T - 1) - rev_t;
+            const auto ghv = cplx::internal::cplx_io<Z>::load(grad_h + base + t * stride_t);
+            float ar = 0.0f, ai = 0.0f;
+            if (t + 1 < T) {
+                const auto anext = cplx::internal::cplx_io<Z>::load(a + base + (t + 1) * stride_t);
+                ar = static_cast<float>(anext.re);
+                ai = -static_cast<float>(anext.im);  // conj(a_{t+1})
+            }
+            item = AffinePair{ar, ai, static_cast<float>(ghv.re), static_cast<float>(ghv.im)};
+        }
+        thread_agg = (i == 0) ? item : op(thread_agg, item);
+        local[i] = thread_agg;
+    }
+
+    AffinePair block_excl{};
+    AffinePair block_agg{};
+    BlockScan(temp_storage).ExclusiveScan(thread_agg, block_excl, AffinePair{1.0f, 0.0f, 0.0f, 0.0f}, op, block_agg);
+
+    if (threadIdx.x == 0) {
+        ScanTileState* lane_states = states + lane * num_tiles;
+        if (tile_id == 0) {
+            const AffinePair init_p{1.0f, 0.0f, 0.0f, 0.0f};
+            const AffinePair inc = op(init_p, block_agg);
+            lane_states[0].ar = inc.ar;
+            lane_states[0].ai = inc.ai;
+            lane_states[0].ur = inc.ur;
+            lane_states[0].ui = inc.ui;
+            __threadfence();
+            atomicExch(&lane_states[0].status, 2);
+            s_excl_prefix = init_p;
+        } else {
+            lane_states[tile_id].ar = block_agg.ar;
+            lane_states[tile_id].ai = block_agg.ai;
+            lane_states[tile_id].ur = block_agg.ur;
+            lane_states[tile_id].ui = block_agg.ui;
+            __threadfence();
+            atomicExch(&lane_states[tile_id].status, 1);
+
+            AffinePair running{1.0f, 0.0f, 0.0f, 0.0f};
+            int64_t look = tile_id - 1;
+            while (look >= 0) {
+                int32_t st = 0;
+                do {
+                    st = atomicAdd(&lane_states[look].status, 0);
+                } while (st == 0);
+                __threadfence();
+                const AffinePair prev_val{
+                    lane_states[look].ar, lane_states[look].ai,
+                    lane_states[look].ur, lane_states[look].ui};
+                running = op(prev_val, running);
+                if (st == 2) break;
+                --look;
+            }
+            const AffinePair inc = op(running, block_agg);
+            lane_states[tile_id].ar = inc.ar;
+            lane_states[tile_id].ai = inc.ai;
+            lane_states[tile_id].ur = inc.ur;
+            lane_states[tile_id].ui = inc.ui;
+            __threadfence();
+            atomicExch(&lane_states[tile_id].status, 2);
+            s_excl_prefix = running;
+        }
+    }
+    __syncthreads();
+
+    const AffinePair thread_prefix = op(s_excl_prefix, block_excl);
+    #pragma unroll
+    for (int i = 0; i < kItems; ++i) {
+        const int64_t rev_t = rev_base + i;
+        if (rev_t < T) {
+            const int64_t t = (T - 1) - rev_t;
+            const AffinePair res = op(thread_prefix, local[i]);
+            const float gr = res.ur, gi = res.ui;
+            const int64_t idx = base + t * stride_t;
+            cplx::internal::cplx_io<Z>::store(grad_u + idx, cplx::cfloat(gr, gi));
+
+            float hpr = 0.0f, hpi = 0.0f;
+            if (t > 0) {
+                const auto hpv = cplx::internal::cplx_io<Z>::load(h_fwd + base + (t - 1) * stride_t);
+                hpr = static_cast<float>(hpv.re);
+                hpi = static_cast<float>(hpv.im);
+            } else if (h0_opt != nullptr) {
+                const auto h0v = cplx::internal::cplx_io<Z>::load(h0_opt + lane);
+                hpr = static_cast<float>(h0v.re);
+                hpi = static_cast<float>(h0v.im);
+            }
+            // grad_a[t] = g[t] * conj(h[t-1])
+            cplx::internal::cplx_io<Z>::store(
+                grad_a + idx, cplx::cfloat(gr * hpr + gi * hpi, gi * hpr - gr * hpi));
+
+            if (t == 0 && grad_h0_opt != nullptr) {
+                const auto a0v = cplx::internal::cplx_io<Z>::load(a + base);
+                const float a0r = static_cast<float>(a0v.re), a0i = static_cast<float>(a0v.im);
+                // grad_h0 = conj(a[0]) * g[0]
+                cplx::internal::cplx_io<Z>::store(
+                    grad_h0_opt + lane, cplx::cfloat(a0r * gr + a0i * gi, a0r * gi - a0i * gr));
+            }
+        }
+    }
+}
+
 // Block-parallel CUB scan for [B, D, T] (t_inner == 1) or small B*D [B, T, D] (t_inner == 0)
 template <typename Z, bool TInner, int kThreads = 256>
 __global__ void diag_scan_fwd_block_kernel(const Z* __restrict__ a,
@@ -1344,6 +1612,41 @@ CPLX_API int32_t cplx_diag_scan_fwd(const cplx_tensor_desc_t* a,
 
     const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
     const int64_t BD = B * D;
+    if (T >= 1024 && BD <= 512) {
+        constexpr int kTileT = 1024;  // 256 threads * 4 items/thread
+        const int64_t num_tiles = (T + kTileT - 1) / kTileT;
+        ScanTileState* states = nullptr;
+        int32_t* counters = nullptr;
+        const size_t st_bytes = static_cast<size_t>(BD * num_tiles) * sizeof(ScanTileState);
+        const size_t ct_bytes = static_cast<size_t>(BD) * sizeof(int32_t);
+        if (cudaMallocAsync(&states, st_bytes, stream) == cudaSuccess) {
+            if (cudaMallocAsync(&counters, ct_bytes, stream) == cudaSuccess) {
+                cudaMemsetAsync(states, 0, st_bytes, stream);
+                cudaMemsetAsync(counters, 0, ct_bytes, stream);
+                const dim3 grd(static_cast<unsigned int>(num_tiles), static_cast<unsigned int>(BD));
+                const int32_t rc = dispatch_norm_scan_dtype(a->dtype, [&](auto ztag) {
+                    using Z = decltype(ztag);
+                    if (layout_t_inner) {
+                        diag_scan_fwd_decoupled_kernel<Z, true, 256, 4><<<grd, 256, 0, stream>>>(
+                            reinterpret_cast<const Z*>(a->data), reinterpret_cast<const Z*>(u->data),
+                            h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                            reinterpret_cast<Z*>(out_h->data), states, counters, B, T, D, num_tiles);
+                    } else {
+                        diag_scan_fwd_decoupled_kernel<Z, false, 256, 4><<<grd, 256, 0, stream>>>(
+                            reinterpret_cast<const Z*>(a->data), reinterpret_cast<const Z*>(u->data),
+                            h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                            reinterpret_cast<Z*>(out_h->data), states, counters, B, T, D, num_tiles);
+                    }
+                    const cudaError_t err = cudaGetLastError();
+                    return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "diag_scan_fwd_decoupled");
+                });
+                cudaFreeAsync(counters, stream);
+                cudaFreeAsync(states, stream);
+                return rc;
+            }
+            cudaFreeAsync(states, stream);
+        }
+    }
     return dispatch_norm_scan_dtype(a->dtype, [&](auto ztag) {
         using Z = decltype(ztag);
         if (!layout_t_inner && BD >= 1024) {
@@ -1414,6 +1717,51 @@ CPLX_API int32_t cplx_diag_scan_bwd(const cplx_tensor_desc_t* a,
 
     const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
     const int64_t BD = B * D;
+    if (T >= 1024 && BD <= 512) {
+        constexpr int kTileT = 1024;  // 256 threads * 4 items/thread
+        const int64_t num_tiles = (T + kTileT - 1) / kTileT;
+        ScanTileState* states = nullptr;
+        int32_t* counters = nullptr;
+        const size_t st_bytes = static_cast<size_t>(BD * num_tiles) * sizeof(ScanTileState);
+        const size_t ct_bytes = static_cast<size_t>(BD) * sizeof(int32_t);
+        if (cudaMallocAsync(&states, st_bytes, stream) == cudaSuccess) {
+            if (cudaMallocAsync(&counters, ct_bytes, stream) == cudaSuccess) {
+                cudaMemsetAsync(states, 0, st_bytes, stream);
+                cudaMemsetAsync(counters, 0, ct_bytes, stream);
+                const dim3 grd(static_cast<unsigned int>(num_tiles), static_cast<unsigned int>(BD));
+                const int32_t rc = dispatch_norm_scan_dtype(a->dtype, [&](auto ztag) {
+                    using Z = decltype(ztag);
+                    if (layout_t_inner) {
+                        diag_scan_bwd_decoupled_kernel<Z, true, 256, 4><<<grd, 256, 0, stream>>>(
+                            reinterpret_cast<const Z*>(a->data),
+                            reinterpret_cast<const Z*>(h_fwd->data),
+                            h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                            reinterpret_cast<const Z*>(grad_h->data),
+                            reinterpret_cast<Z*>(grad_a->data),
+                            reinterpret_cast<Z*>(grad_u->data),
+                            grad_h0 ? reinterpret_cast<Z*>(grad_h0->data) : nullptr,
+                            states, counters, B, T, D, num_tiles);
+                    } else {
+                        diag_scan_bwd_decoupled_kernel<Z, false, 256, 4><<<grd, 256, 0, stream>>>(
+                            reinterpret_cast<const Z*>(a->data),
+                            reinterpret_cast<const Z*>(h_fwd->data),
+                            h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                            reinterpret_cast<const Z*>(grad_h->data),
+                            reinterpret_cast<Z*>(grad_a->data),
+                            reinterpret_cast<Z*>(grad_u->data),
+                            grad_h0 ? reinterpret_cast<Z*>(grad_h0->data) : nullptr,
+                            states, counters, B, T, D, num_tiles);
+                    }
+                    const cudaError_t err = cudaGetLastError();
+                    return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "diag_scan_bwd_decoupled");
+                });
+                cudaFreeAsync(counters, stream);
+                cudaFreeAsync(states, stream);
+                return rc;
+            }
+            cudaFreeAsync(states, stream);
+        }
+    }
     return dispatch_norm_scan_dtype(a->dtype, [&](auto ztag) {
         using Z = decltype(ztag);
         if (!layout_t_inner && BD >= 1024) {

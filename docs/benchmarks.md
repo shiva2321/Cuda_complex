@@ -167,40 +167,57 @@ From [`reports/bench/cplx_torch_speedups.json`](../reports/bench/cplx_torch_spee
 | **`hermitian_eigh[warp]` (`N=8`)** | `B=4096` `cfloat` | `1.251` (`torch.linalg.eigh`) | `1.299` | **`0.96x` (`backend="auto"` uses cuSOLVER for `N > 6`)** |
 | `spectral_filter_1d` (`L=64` / `128` / `256` / `512` / `1024`) | `64x64xL` `cfloat` | `0.105` / `0.131` / `0.231` / `0.440` / `0.880` (cuFFT) | `0.077` / `0.112` / `0.160` / `0.316` / `0.777` | **`1.37x` / `1.17x` / `1.45x` / `1.39x` / `1.13x`** |
 
-### 5.2 WSL2 Linux Head-to-Head: `cplx_ops` vs `cufinufft 2.5.1` ([`reports/bench/cufinufft_wsl.json`](../reports/bench/cufinufft_wsl.json))
+### 5.2 WSL2 Linux Head-to-Head: `cplx_ops` (KB & v0.4.0 ES SMEM) vs `cufinufft 2.5.1` ([`reports/bench/cufinufft_wsl.json`](../reports/bench/cufinufft_wsl.json))
 
-Measured on WSL2 Ubuntu (`RTX 3060`, `cupy-cuda12x 14.2.0`, `cufinufft 2.5.1`, pre-planned `cufinufft.Plan` objects, median ms over `n=25` reps):
+Measured on WSL2 Ubuntu (`RTX 3060`, `cupy 14.2.0`, `cufinufft 2.5.1`, pre-planned `cufinufft.Plan` objects, median ms over `n=25` reps):
 
-| Transform & Tolerance / Width | Shape | `cplx_ops` (ms) | `cufinufft 2.5.1` (ms) | Ratio (`cufinufft / cplx`) | `rel_l2_diff` vs `cufinufft` |
-|---|---|---:|---:|---:|---:|
-| `nufft2d_fwd` (`eps=1e-4` / `J=4`) | `B=8, 256x256, M=65536` | `1.320` | **`0.541`** | `0.41x` (`cufinufft` `2.44x` faster) | `5.64e-4` |
-| `nufft2d_adj` (`eps=1e-4` / `J=4`) | `B=8, 256x256, M=65536` | `2.317` | **`1.170`** | `0.51x` (`cufinufft` `1.98x` faster) | `5.63e-4` |
-| `nufft2d_fwd` (`eps=1e-6` / `J=6`) | `B=8, 256x256, M=65536` | `2.491` | **`0.557`** | `0.22x` (`cufinufft` `4.47x` faster) | **`8.97e-6`** |
-| `nufft2d_adj` (`eps=1e-6` / `J=6`) | `B=8, 256x256, M=65536` | `4.091` | **`1.662`** | `0.41x` (`cufinufft` `2.46x` faster) | **`8.94e-6`** |
-| `nufft3d_fwd` (`eps=1e-4` / `J=4`) | `B=4, 32x32x32, M=32768` | `1.240` | **`0.446`** | `0.36x` (`cufinufft` `2.78x` faster) | `6.89e-4` |
-| `nufft3d_adj` (`eps=1e-4` / `J=4`) | `B=4, 32x32x32, M=32768` | **`1.638`** | `1.754` | **`1.07x`** (`cplx` faster) | `6.91e-4` |
-| `nufft3d_fwd` (`eps=1e-6` / `J=6`) | `B=4, 32x32x32, M=32768` | `2.877` | **`0.662`** | `0.23x` (`cufinufft` `4.35x` faster) | **`7.46e-6`** |
-| `nufft3d_adj` (`eps=1e-6` / `J=6`) | `B=4, 32x32x32, M=32768` | **`5.743`** | `6.802` | **`1.18x`** (`cplx` faster) | **`7.44e-6`** |
+| Transform & Tolerance / Width | Shape | v0.3 KB (ms) | v0.4 ES SMEM (ms) | `cufinufft 2.5.1` (ms) | Ratio (`cf / ES`) | ES `rel_l2_diff` vs `cufinufft` |
+|---|---|---:|---:|---:|---:|---:|
+| `nufft2d_fwd` (`eps=1e-4` / `J=4`) | `B=8, 256x256, M=65536` | `1.275` | `0.857` | **`0.514`** | `0.60x` (`cf` `1.67x` faster) | `1.00e-3` |
+| `nufft2d_adj` (`eps=1e-4` / `J=4`) | `B=8, 256x256, M=65536` | `1.918` | `1.259` | **`1.174`** | `0.93x` (within `7%`) | `1.00e-3` |
+| `nufft2d_fwd` (`eps=1e-6` / `J=6`) | `B=8, 256x256, M=65536` | `2.484` | `0.964` | **`0.544`** | `0.56x` (`cf` `1.77x` faster) | **`1.15e-5`** |
+| `nufft2d_adj` (`eps=1e-6` / `J=6`) | `B=8, 256x256, M=65536` | `3.794` | `2.082` | **`1.725`** | `0.83x` (`cf` `1.21x` faster) | **`1.15e-5`** |
+| `nufft3d_fwd` (`eps=1e-4` / `J=4`) | `B=4, 32x32x32, M=32768` | `1.198` | `0.731` | **`0.482`** | `0.66x` (`cf` `1.52x` faster) | `1.29e-3` |
+| `nufft3d_adj` (`eps=1e-4` / `J=4`) | `B=4, 32x32x32, M=32768` | `1.639` | **`1.081`** | `1.705` | **`1.58x`** (`cplx` faster) | `1.29e-3` |
+| `nufft3d_fwd` (`eps=1e-6` / `J=6`) | `B=4, 32x32x32, M=32768` | `3.223` | `0.947` | **`0.678`** | `0.72x` (`cf` `1.40x` faster) | **`1.31e-5`** |
+| `nufft3d_adj` (`eps=1e-6` / `J=6`) | `B=4, 32x32x32, M=32768` | `6.335` | **`2.751`** | `6.788` | **`2.47x`** (`cplx` faster) | **`1.31e-5`** |
 
-**Interpretation:** Pre-planned `cufinufft 2.5.1` (bin-sorted shared-memory spreading + cached plans) is `2.0x–4.5x` faster on 2D NUFFT and 3D Type-2 forward, whereas `cplx_ops` is `1.07x–1.18x` faster on 3D Type-1 adjoint, `3.5x–13.7x` faster than `torchkbnufft`, cross-validates to `<= 8.97e-6` relative L2 error at `J=6`, requires no trajectory planning step, and runs with native PyTorch autograd on both Windows and Linux.
+**Interpretation:** Replacing global-atomic Kaiser–Bessel spreading with v0.4.0 Exponential-of-Semicircle (`ES`) + spatial bin-sorted shared-memory tiles speeds up `cplx_ops` by `1.5x–3.4x` over v0.3.0 KB, beats `cufinufft 2.5.1` by **`1.58x–2.47x`** on 3D Type-1 adjoint, and closes 2D adjoint to within `7%–17%` of `cufinufft`. Pre-planned `cufinufft` remains `1.40x–1.77x` faster on 2D/3D Type-2 forward due to its fused in-place cuFFT plan vs our CuPy `fftshift/ifftshift` wrapper.
+
+### 5.3 v0.4.0 Algorithmic Upgrades ([`reports/bench/v04_speedups.json`](../reports/bench/v04_speedups.json))
+
+Measured on `RTX 3060` (`sm_86`, PyTorch `2.15.0+cu132`, median CUDA event timing over `n=20` reps; `n=10` for `2048²` FP64):
+
+| Upgrade & Workload | `cplx_torch` v0.4.0 (ms) | Baseline (ms) | Speedup | Accuracy / Throughput |
+|---|---:|---:|---:|---|
+| **Ozaki-II INT8-TC FP64** (`complex_linear`, `512×512`) | **`5.502`** | `6.187` (cuBLAS `complex128`) | **`1.12x`** | `rel_l2 = 7.15e-16` |
+| **Ozaki-II INT8-TC FP64** (`complex_linear`, `1024×1024`) | **`18.674`** | `48.294` (cuBLAS `complex128`) | **`2.59x`** | `rel_l2 = 1.55e-15` |
+| **Ozaki-II INT8-TC FP64** (`complex_linear`, `2048×2048`) | **`91.066`** | `382.861` (cuBLAS `complex128`) | **`4.20x`** | `rel_l2 = 2.17e-15` |
+| **ES SMEM 2D NUFFT** (`J=4` / `J=6` fwd, `8×256²`, `M=65k`) | **`1.048` / `1.144`** | `1.470` / `2.575` (v0.3 KB) | **`1.40x` / `2.25x`** | 32-pt Gauss–Legendre ES deapo |
+| **ES SMEM 2D NUFFT Adj** (`J=4` / `J=6`, `8×256²`, `M=65k`) | **`1.679` / `2.048`** | `2.634` / `4.247` (v0.3 KB) | **`1.57x` / `2.07x`** | Zero global-atomic contention |
+| **ES SMEM 3D NUFFT** (`J=4` / `J=6` fwd, `4×32³`, `M=32k`) | **`0.790` / `1.058`** | `1.394` / `3.394` (v0.3 KB) | **`1.77x` / `3.21x`** | `8×8×8` brick SMEM cache |
+| **ES SMEM 3D NUFFT Adj** (`J=4` / `J=6`, `4×32³`, `M=32k`) | **`1.313` / `3.040`** | `2.086` / `6.206` (v0.3 KB) | **`1.59x` / `2.04x`** | `2.47x` vs `cufinufft` on WSL2 |
+| **Brent–Luk Warp `eigh`** (`B=4096`, `N=2 / 4 / 6 / 8`) | **`0.069 / 0.144 / 0.269 / 0.417`** | `0.353 / 0.599 / 0.933 / 1.258` (cuSOLVER) | **`5.15x / 4.15x / 3.46x / 3.02x`** | `auto` covers `1 <= N <= 8` |
+| **Decoupled Look-Back `diag_scan`** (`B=4, D=64, T=4096 / 16384`) | **`1.275` / `1.489`** | Single-pass multi-block | — | `19.7` / **`67.6 GB/s`** effective |
 
 ---
 
 ## 6. C++ Scalar `<cplx/*.hpp>` Throughput (`RTX 3060`, `sm_86`)
 
-From [`reports/bench/bench_ops_rtx3060.json`](../reports/bench/bench_ops_rtx3060.json) (`410` records, Windows) alongside [`docs/cost_table.md`](cost_table.md) (WSL [`reports/bench/baseline.json`](../reports/bench/baseline.json)):
+From [`reports/bench/bench_ops_rtx3060.json`](../reports/bench/bench_ops_rtx3060.json) (`410` records, Windows), [`reports/bench/v04_bench_ops_wsl.json`](../reports/bench/v04_bench_ops_wsl.json) (`410` records, WSL2 v0.4.0), and [`docs/cost_table.md`](cost_table.md):
 - **Wins in default IEEE-safe `cplx` (`f32`):** `exp` (`0.0181` vs `cudastd` `0.0204` Win / `0.0246` WSL ns/op), `sin` (`0.0218` vs `0.0243` Win / `0.0217` vs `0.0284` WSL), `cos` (`0.0217` vs `0.0225` Win / `0.0265` WSL), `tan` (`0.0228` vs `0.0260` Win / `0.0257` WSL), `div` (`0.0216` vs `0.0262` Win / `0.0215` vs `0.0230` WSL), plus `f64 exp` (`0.5687` vs `0.6580` Win / `0.5788` vs `0.6640` WSL) and full `f16`/`bf16` support (`0.0085–0.0488` ns/op outside `pow`, where `cudastd` provides no complex trig/exp).
-- **Pure-FP32 `df32` `pow` (`f16`/`bf16`/`f32`):** Default IEEE-safe `cplx::pow(cfloat)` dropped from `2.3036 ns/op` to **`0.3265 ns/op`** (Windows) / **`0.3454 ns/op`** (WSL) — a **`6.67x–7.06x` speedup** with `0` hardware FP64 instructions, `0` PTXAS spills (`29` registers), and `0` Annex G mismatches (`max_err_u <= 1.763 u`). It remains **`8.68x–9.42x`** slower than `cudastd` (`0.0376` / `0.0367 ns/op`, which has `117`/`336` Annex G mismatches).
-- **Opt-in `cplx::fast` recovery (`f32`):** `cplx::fast::pow(cfloat)` runs at **`0.0192 ns/op`** (Windows) / **`0.0238 ns/op`** (WSL) (**`14.51x–17.01x` faster than `cplx`, `1.54x–1.96x` faster than `cudastd`**); all `21` `cplx::fast` entries clear `>= 1.30x` vs `cplx` and beat `cudastd` across `div`, `abs`, `exp`, `sin`, `cos`, `tan`, `asin`, `acos`, and `atan` (`0.0187` vs `0.0267` Win).
+- **Pure-FP32 `df32` `pow` (`f16`/`bf16`/`f32`):** In v0.4.0, streamlining the compensated polynomial tail lowered `cplx::pow(cfloat)` further to **`0.3055 ns/elem`** (`mem`) / **`0.3193 ns/elem`** (`cmp`) on WSL2 (`1.08x–1.14x` faster than v0.3.0 `0.3454 ns/op` and **`7.2x`** faster than the original FP64 path `2.3036 ns/op`) with `0` Annex G mismatches and `max_err_u <= 1.071 u`. It remains `~7.6x` slower than `cudastd` (`0.0419 ns/elem` `cmp`, which fails `117`/`336` Annex G checks).
+- **Opt-in `cplx::fast` recovery (`f32`):** `cplx::fast::pow(cfloat)` runs at **`0.0192 ns/op`** (Windows) / **`0.0238 ns/op`** (WSL) (**`13.4x–17.0x` faster than `cplx`, `1.54x–1.96x` faster than `cudastd`**); all `21` `cplx::fast` entries clear `>= 1.30x` vs `cplx` and beat `cudastd` across `div`, `abs`, `exp`, `sin`, `cos`, `tan`, `asin`, `acos`, and `atan` (`0.0187` vs `0.0267` Win).
 
 ---
 
 ## 7. Explicit Summary of Where `cplx` / `cplx_torch` Loses or Ties
 
-1. **Pre-planned `cufinufft 2.5.1` on Linux:** `2.0x–4.5x` faster than `cplx_ops` on 2D NUFFT and 3D forward (`cplx_ops` wins `1.07x–1.18x` on 3D adjoint and `3.5x–13.7x` vs `torchkbnufft`).
-2. **`hermitian_eigh[warp]` for `N >= 8`:** `0.96x` (`N=8`, and slower on smaller batch/other shapes vs cuSOLVER); `backend="auto"` therefore dispatches `1 <= N <= 6` (`1.40x–5.79x` speedup) to the warp kernel and delegates `N > 6` to cuSOLVER automatically.
-3. **`complex_attention(..., score_mode="abs_simt")`** (`50.225` / `202.789 ms`) is `~5.6x–5.8x` slower than chunked Tensor Core (`score_mode="abs"`) because it runs exact FP32 SIMT without Tensor Cores; use `score_mode="abs_flash_fp16"` (`5.86x–6.45x` fwd, `2.19x–3.43x` fwd+bwd) or `"abs_flash_bf16"` / `"abs_flash"` instead.
+1. **Pre-planned `cufinufft 2.5.1` on Linux:** `1.40x–1.77x` faster than v0.4.0 `EsNufft` on 2D/3D Type-2 forward and `1.07x–1.21x` faster on 2D adjoint (`cplx_ops` wins `1.58x–2.47x` on 3D adjoint and `3.5x–13.7x` vs `torchkbnufft`).
+2. **`hermitian_eigh[warp]` for `N > 8`:** Warp-register Jacobi covers `1 <= N <= 8` (`3.02x–5.15x` speedup over cuSOLVER via Brent–Luk round-robin parallelism); `backend="auto"` delegates `N > 8` to cuSOLVER `torch.linalg.eigh`.
+3. **Ozaki-II INT8-TC FP64 on small matrices (`M, N, K < 512`) or data-center FP64 GPUs:** On consumer GPUs (`RTX 3060` 1:64 FP64:FP32 ratio), Ozaki-II breaks even around `512×512` (`1.12x`) and reaches `4.20x` at `2048×2048`; on tiny matrices or H100/B200 with high-throughput hardware FP64 Tensor Cores, standard `precision="native"` is preferred.
+4. **`complex_attention(..., score_mode="abs_simt")`** (`50.225` / `202.789 ms`) is `~5.6x–5.8x` slower than chunked Tensor Core (`score_mode="abs"`) because it runs exact FP32 SIMT without Tensor Cores; use `score_mode="abs_flash_fp16"` (`5.86x–6.45x` fwd, `2.19x–3.43x` fwd+bwd) or `"abs_flash_bf16"` / `"abs_flash"` instead.
 5. **`ComplexSpectralConv2d`** in FP32 (`1.06x`) or `3m_bf16` with FP32 FFT (`0.99x`) gives minimal gain because 2D cuFFT dominates; `precision="3m_fp16", fft_fp16=True` recovers `1.19x` on power-of-2 grids.
 6. **`vsa.fhrr_multibind`** (`0.93x` at `128x16x10k`) is ~7% slower than PyTorch `torch.prod` when GDDR6 bandwidth is already saturated.
 7. **`ComplexLinear(..., precision="native")`** (`9.871 ms` vs `9.768 ms`) and **`ModMaxPool2d` (`8x32x64x64` fwd+bwd)** (`0.439 ms` vs `complextorch` `0.421 ms`) tie within CI95; **`3m_fp16_fast`** (`2.821 ms` mean, `2.637 ms` median) matches `3m_fp16` (`2.809 ms`) on RTX 3060 at `2048x2048`.
-8. **Default IEEE-safe `cplx::pow(cfloat)`** (`0.3265–0.3454 ns/op`) is `8.68x–9.42x` slower than `cuda::std::complex` unless using `cplx::fast::pow` (`0.0192–0.0238 ns/op`).
+8. **Default IEEE-safe `cplx::pow(cfloat)`** (`0.3055–0.3193 ns/elem`) is `~7.6x` slower than `cuda::std::complex` unless using `cplx::fast::pow` (`0.0192–0.0238 ns/elem`).

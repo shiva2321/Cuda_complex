@@ -2069,3 +2069,160 @@ CPLX_API int32_t cplx_combine_3m(const cplx_tensor_desc_t* p1,
 }
 
 }  // extern "C"
+
+namespace {
+
+// Ozaki Scheme II (Chinese Remainder Theorem) constants for S=16 pairwise-coprime moduli <= 256
+// Product M ~= 4.85736616e37 (~125.19 bits), supporting exact FP64 (beta=53) up to K <= 16384.
+__device__ __constant__ int kOzakiMods[16] = {
+    256, 255, 253, 251, 247, 241, 239, 233, 229, 227, 223, 211, 199, 197, 193, 191
+};
+__device__ __constant__ int kOzakiInvMj[16] = {
+    71, 133, 203, 181, 187, 147, 164, 88, 130, 123, 90, 43, 48, 43, 152, 54
+};
+__device__ __constant__ double kOzakiInvMHi[16] = {
+    3.90625000000000000e-03, 3.92156862745098034e-03, 3.95256916996047404e-03, 3.98406374501992025e-03,
+    4.04858299595141705e-03, 4.14937759336099585e-03, 4.18410041841004148e-03, 4.29184549356223174e-03,
+    4.36681222707423558e-03, 4.40528634361233521e-03, 4.48430493273542594e-03, 4.73933649289099562e-03,
+    5.02512562814070359e-03, 5.07614213197969504e-03, 5.18134715025906755e-03, 5.23560209424083801e-03
+};
+__device__ __constant__ double kOzakiInvMLo[16] = {
+    0.00000000000000000e+00, 5.44226972855468885e-20, 2.67407966652551288e-19, 6.91124890827413173e-20,
+    -4.21390318051046262e-20, -3.59901136094773256e-21, 3.59283732472183919e-19, 1.48903302658953398e-20,
+    2.27256350564647218e-19, -4.08844519668542641e-19, 6.61217468421652911e-20, -3.61743284089950274e-19,
+    -7.40962288733812034e-20, 3.96256631568306173e-19, -1.93246397582908551e-19, -3.17881265231352084e-19
+};
+
+__global__ void ozaki_mod_encode_kernel(const double* __restrict__ x,
+                                        const int32_t* __restrict__ exps,
+                                        int8_t* __restrict__ out_mod,
+                                        int64_t R,
+                                        int64_t C,
+                                        int32_t axis,
+                                        int32_t beta) {
+    const int64_t rc = R * C;
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= rc) return;
+    const int64_t r = idx / C;
+    const int64_t c = idx - r * C;
+    const int32_t e = (axis == 0) ? exps[r] : exps[c];
+    const long long vi = llrint(ldexp(x[idx], beta - e));
+    #pragma unroll
+    for (int s = 0; s < 16; ++s) {
+        const int m = kOzakiMods[s];
+        int rem = static_cast<int>(vi % static_cast<long long>(m));
+        if (rem < 0) rem += m;
+        if (rem >= ((m + 1) >> 1)) rem -= m;
+        out_mod[static_cast<int64_t>(s) * rc + idx] = static_cast<int8_t>(rem);
+    }
+}
+
+__global__ void ozaki_crt_decode_kernel(const int32_t* __restrict__ prod_mod,
+                                        const int32_t* __restrict__ ea,
+                                        const int32_t* __restrict__ eb,
+                                        double* __restrict__ out,
+                                        int64_t M,
+                                        int64_t N,
+                                        int32_t beta) {
+    const int64_t mn = M * N;
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= mn) return;
+    const int64_t r = idx / N;
+    const int64_t c = idx - r * N;
+
+    double s_hi = 0.0;
+    double s_lo = 0.0;
+    #pragma unroll
+    for (int s = 0; s < 16; ++s) {
+        const int m = kOzakiMods[s];
+        int rm = prod_mod[static_cast<int64_t>(s) * mn + idx] % m;
+        if (rm < 0) rm += m;
+        const int u = (rm * kOzakiInvMj[s]) % m;
+        const double ud = static_cast<double>(u);
+        const double im_hi = kOzakiInvMHi[s];
+        const double im_lo = kOzakiInvMLo[s];
+        const double p_hi = ud * im_hi;
+        const double p_lo = fma(ud, im_hi, -p_hi) + ud * im_lo;
+        // Exact TwoSum(s_hi, p_hi)
+        const double t = s_hi + p_hi;
+        const double v = t - s_hi;
+        const double e = (s_hi - (t - v)) + (p_hi - v);
+        s_hi = t;
+        s_lo += e + p_lo;
+    }
+
+    const double q = rint(s_hi + s_lo);
+    const double x0 = s_hi - q;
+    const double x_hi = x0 + s_lo;
+    const double x_lo = (x0 - x_hi) + s_lo;
+    constexpr double kMHi = 4.85736616047384582e+37;
+    constexpr double kMLo = -1.47640824614815112e+21;
+    const double c_int = fma(x_hi, kMHi, fma(x_hi, kMLo, x_lo * kMHi));
+    out[idx] = ldexp(c_int, ea[r] + eb[c] - 2 * beta);
+}
+
+}  // namespace
+
+extern "C" {
+
+CPLX_API int32_t cplx_ozaki_mod_encode(const cplx_tensor_desc_t* x,
+                                       const cplx_tensor_desc_t* exps,
+                                       const cplx_tensor_desc_t* out_mod,
+                                       int32_t axis,
+                                       int32_t beta,
+                                       void* stream_ptr) {
+    int64_t nx = 0, ne = 0, nm = 0;
+    if (!cplx::internal::validate_contiguous_tensor(x, "x", nx) ||
+        !cplx::internal::validate_contiguous_tensor(exps, "exps", ne) ||
+        !cplx::internal::validate_contiguous_tensor(out_mod, "out_mod", nm)) return -1;
+    if (x->ndim != 2 || x->dtype != CPLX_DTYPE_F64 || exps->dtype != CPLX_DTYPE_I32 ||
+        out_mod->ndim != 3 || out_mod->dtype != CPLX_DTYPE_I8 || out_mod->shape[0] != 16 ||
+        out_mod->shape[1] != x->shape[0] || out_mod->shape[2] != x->shape[1]) {
+        return cplx::internal::fail("ozaki_mod_encode expects x[R,C] f64, exps i32, out_mod[16,R,C] i8");
+    }
+    const int64_t R = x->shape[0], C = x->shape[1];
+    if ((axis == 0 && ne != R) || (axis == 1 && ne != C) || (axis != 0 && axis != 1)) {
+        return cplx::internal::fail("ozaki_mod_encode exps length / axis mismatch");
+    }
+    if (nx == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    ozaki_mod_encode_kernel<<<grid_for(nx), 256, 0, stream>>>(
+        reinterpret_cast<const double*>(x->data),
+        reinterpret_cast<const int32_t*>(exps->data),
+        reinterpret_cast<int8_t*>(out_mod->data),
+        R, C, axis, beta);
+    const cudaError_t err = cudaGetLastError();
+    return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "ozaki_mod_encode_kernel");
+}
+
+CPLX_API int32_t cplx_ozaki_crt_decode(const cplx_tensor_desc_t* prod_mod,
+                                       const cplx_tensor_desc_t* ea,
+                                       const cplx_tensor_desc_t* eb,
+                                       const cplx_tensor_desc_t* out,
+                                       int32_t beta,
+                                       void* stream_ptr) {
+    int64_t np = 0, nea = 0, neb = 0, no = 0;
+    if (!cplx::internal::validate_contiguous_tensor(prod_mod, "prod_mod", np) ||
+        !cplx::internal::validate_contiguous_tensor(ea, "ea", nea) ||
+        !cplx::internal::validate_contiguous_tensor(eb, "eb", neb) ||
+        !cplx::internal::validate_contiguous_tensor(out, "out", no)) return -1;
+    if (prod_mod->ndim != 3 || prod_mod->dtype != CPLX_DTYPE_I32 || prod_mod->shape[0] != 16 ||
+        out->ndim != 2 || out->dtype != CPLX_DTYPE_F64 ||
+        out->shape[0] != prod_mod->shape[1] || out->shape[1] != prod_mod->shape[2] ||
+        ea->dtype != CPLX_DTYPE_I32 || eb->dtype != CPLX_DTYPE_I32 ||
+        nea != out->shape[0] || neb != out->shape[1]) {
+        return cplx::internal::fail("ozaki_crt_decode expects prod_mod[16,M,N] i32, ea[M], eb[N], out[M,N] f64");
+    }
+    if (no == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    ozaki_crt_decode_kernel<<<grid_for(no), 256, 0, stream>>>(
+        reinterpret_cast<const int32_t*>(prod_mod->data),
+        reinterpret_cast<const int32_t*>(ea->data),
+        reinterpret_cast<const int32_t*>(eb->data),
+        reinterpret_cast<double*>(out->data),
+        out->shape[0], out->shape[1], beta);
+    const cudaError_t err = cudaGetLastError();
+    return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "ozaki_crt_decode_kernel");
+}
+
+}  // extern "C"

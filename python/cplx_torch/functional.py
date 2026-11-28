@@ -1184,6 +1184,114 @@ def complex_conv_transpose2d(
     return _Combine4MFn.apply(p_rr, p_ii, p_ri, p_ir, bias, x.dtype, is_cbf16(x), b_dims)
 
 
+def ozaki_fp64_matmul(A: torch.Tensor, B: torch.Tensor, beta: int = 53) -> torch.Tensor:
+    """Exact-FP64-accuracy real matrix multiply ``A @ B`` via Ozaki Scheme II CRT on INT8 Tensor Cores.
+
+    Decomposes FP64 inputs into 16 pairwise-coprime 8-bit modular residues (product ~2^125.2),
+    executes 16 exact INT8->INT32 Tensor Core GEMMs via ``torch._int_mm``, and reconstructs
+    exact FP64 outputs in a fused double-double CUDA kernel. Automatically falls back to
+    ``torch.matmul`` on CPU or for unsupported shapes (``K > 16384`` or small matrices).
+    """
+    if A.ndim != 2 or B.ndim != 2 or A.shape[1] != B.shape[0]:
+        raise ValueError(f"ozaki_fp64_matmul expects 2D [M,K] @ [K,N], got {tuple(A.shape)} @ {tuple(B.shape)}")
+    M, K = A.shape
+    N = B.shape[1]
+    if (
+        not use_cuda_native(A)
+        or not hasattr(torch, "_int_mm")
+        or K > 16384
+        or M < 32
+        or N < 32
+        or K < 16
+    ):
+        return torch.matmul(A.to(torch.float64), B.to(torch.float64))
+
+    A64 = A.to(torch.float64).contiguous()
+    B64 = B.to(torch.float64).contiguous()
+
+    # cuBLASLt INT8 Tensor Core matmul via torch._int_mm requires 32-element aligned dims on sm_86
+    Mp = ((M + 31) // 32) * 32
+    Kp = ((K + 31) // 32) * 32
+    Np = ((N + 31) // 32) * 32
+    if Mp != M or Kp != K:
+        Ap = torch.zeros((Mp, Kp), dtype=torch.float64, device=A.device)
+        Ap[:M, :K] = A64
+        A64 = Ap
+    if Kp != K or Np != N:
+        Bp = torch.zeros((Kp, Np), dtype=torch.float64, device=B.device)
+        Bp[:K, :N] = B64
+        B64 = Bp
+
+    row_max = A64.abs().amax(dim=1)
+    col_max = B64.abs().amax(dim=0)
+    ea = torch.where(row_max > 0.0, torch.ceil(torch.log2(row_max.clamp_min(1e-300))), torch.zeros_like(row_max)).to(torch.int32).contiguous()
+    eb = torch.where(col_max > 0.0, torch.ceil(torch.log2(col_max.clamp_min(1e-300))), torch.zeros_like(col_max)).to(torch.int32).contiguous()
+
+    a_mod = torch.empty((16, Mp, Kp), dtype=torch.int8, device=A.device)
+    b_mod = torch.empty((16, Kp, Np), dtype=torch.int8, device=B.device)
+    prod_mod = torch.empty((16, Mp, Np), dtype=torch.int32, device=A.device)
+    out = torch.empty((Mp, Np), dtype=torch.float64, device=A.device)
+
+    sp, ds = _current_stream_info(A.device)
+    native = load_native()
+    native.ozaki_mod_encode(_cap(A64, ds), _cap(ea, ds), _cap(a_mod, ds), 0, int(beta), sp)
+    native.ozaki_mod_encode(_cap(B64, ds), _cap(eb, ds), _cap(b_mod, ds), 1, int(beta), sp)
+    for s in range(16):
+        prod_mod[s] = torch._int_mm(a_mod[s], b_mod[s])
+    native.ozaki_crt_decode(_cap(prod_mod, ds), _cap(ea, ds), _cap(eb, ds), _cap(out, ds), int(beta), sp)
+    return out[:M, :N] if (Mp != M or Np != N) else out
+
+
+def _ozaki_complex_3m_mm(
+    xr: torch.Tensor, xi: torch.Tensor, wr: torch.Tensor, wi: torch.Tensor
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Gauss 3M complex matmul (xr + i*xi) @ (wr + i*wi) in FP64 via Ozaki Scheme II INT8 TC."""
+    p1 = ozaki_fp64_matmul(xr, wr)
+    p2 = ozaki_fp64_matmul(xi, wi)
+    p3 = ozaki_fp64_matmul(xr + xi, wr + wi)
+    return p1 - p2, p3 - p1 - p2
+
+
+class _ComplexOzakiFp64LinearFn(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None) -> torch.Tensor:
+        orig_dtype = x.dtype
+        lead = x.shape[:-1]
+        in_f = x.shape[-1]
+        out_f = weight.shape[0]
+        x2 = x.reshape(-1, in_f).to(torch.complex128)
+        w2 = weight.to(torch.complex128)
+        xr, xi = x2.real.contiguous(), x2.imag.contiguous()
+        wrt, wit = w2.real.t().contiguous(), w2.imag.t().contiguous()
+        yr, yi = _ozaki_complex_3m_mm(xr, xi, wrt, wit)
+        out = torch.complex(yr, yi).reshape(*lead, out_f)
+        if bias is not None:
+            out = out + bias.to(torch.complex128)
+        ctx.save_for_backward(xr, xi, w2.real.contiguous(), w2.imag.contiguous())
+        ctx.has_bias = bias is not None
+        ctx.orig_dtype = orig_dtype
+        ctx.x_shape = x.shape
+        return out.to(orig_dtype)
+
+    @staticmethod
+    def backward(ctx: Any, grad_out: torch.Tensor) -> tuple[torch.Tensor | None, torch.Tensor | None, torch.Tensor | None]:
+        xr, xi, wr, wi = ctx.saved_tensors
+        go = grad_out.reshape(-1, grad_out.shape[-1]).to(torch.complex128)
+        gor, goi = go.real.contiguous(), go.imag.contiguous()
+        gx = gw = gb = None
+        if ctx.needs_input_grad[0]:
+            # grad_x = grad_out @ conj(weight)
+            gxr, gxi = _ozaki_complex_3m_mm(gor, goi, wr, -wi)
+            gx = torch.complex(gxr, gxi).reshape(ctx.x_shape).to(ctx.orig_dtype)
+        if ctx.needs_input_grad[1]:
+            # grad_weight = grad_out^T @ conj(x)
+            gwr, gwi = _ozaki_complex_3m_mm(gor.t().contiguous(), goi.t().contiguous(), xr, -xi)
+            gw = torch.complex(gwr, gwi).to(ctx.orig_dtype)
+        if ctx.has_bias and ctx.needs_input_grad[2]:
+            gb = go.sum(dim=0).to(ctx.orig_dtype)
+        return gx, gw, gb
+
+
 def complex_linear(
     x: torch.Tensor,
     weight: torch.Tensor,
@@ -1197,9 +1305,14 @@ def complex_linear(
       - 'fp16'|'fp16_fast'|'bf16'|'tf32'|'f32': 4M Tensor-Core / real-GEMM path
       - '3m_fp16'|'3m_fp16_fast'|'3m_bf16'|'3m_tf32'|'3m_f32': Gauss 3-GEMM path (~25% fewer GEMMs;
         '3m_f32' enforces IEEE FP32 accumulation with allow_tf32=False; '3m_fp16_fast' enables FP16 accumulate)
+      - 'ozaki_fp64': Ozaki Scheme II (CRT) INT8 Tensor Core Gauss-3M path for full FP64 ``complex128`` accuracy
       - 'native': PyTorch native F.linear (cfloat/cdouble only)
     """
     p = precision.lower()
+    if p in ("ozaki_fp64", "3m_ozaki_fp64"):
+        if is_cbf16(x) or x.dtype == torch.complex32:
+            raise TypeError(f"ozaki_fp64 expects complex64 or complex128, got {x.dtype}")
+        return _ComplexOzakiFp64LinearFn.apply(x, weight, bias)
     if p == "native":
         if is_cbf16(x) or x.dtype == torch.complex32:
             raise TypeError(f"PyTorch native F.linear does not support {x.dtype}; use precision='auto'|'fp16'|'bf16'")

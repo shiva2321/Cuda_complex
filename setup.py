@@ -36,12 +36,17 @@ class BuildPyWithCuda(_build_py):
     def run(self) -> None:
         _run_native_build()
         super().run()
-        if _is_cpu_only():
-            native_out = Path(self.build_lib) / "cplx_torch" / "_native"
-            if native_out.is_dir():
-                for p in native_out.iterdir():
-                    if p.suffix in (".dll", ".pyd", ".so", ".lib", ".exp"):
-                        p.unlink(missing_ok=True)
+        native_out = Path(self.build_lib) / "cplx_torch" / "_native"
+        if native_out.is_dir():
+            if _is_cpu_only():
+                drop = {".dll", ".pyd", ".so", ".lib", ".exp"}
+            elif os.name == "nt":
+                drop = {".so", ".lib", ".exp"}
+            else:
+                drop = {".dll", ".pyd", ".lib", ".exp"}
+            for p in native_out.iterdir():
+                if p.suffix in drop:
+                    p.unlink(missing_ok=True)
 
 
 CMDCLASS: dict[str, type] = {"build_py": BuildPyWithCuda}
@@ -59,7 +64,10 @@ except ImportError:
     pass
 
 try:
-    from wheel.bdist_wheel import bdist_wheel as _bdist_wheel
+    try:
+        from setuptools.command.bdist_wheel import bdist_wheel as _bdist_wheel
+    except ImportError:
+        from wheel.bdist_wheel import bdist_wheel as _bdist_wheel
 
     class BdistWheelAbi3(_bdist_wheel):
         """Tag native CUDA wheels as cp311-abi3-<platform>; keep CPLX_CPU_ONLY=1 pure."""
@@ -81,21 +89,14 @@ except ImportError:
 
 
 _CPU_ONLY = _is_cpu_only()
+_NATIVE_PATTERNS = (
+    ["_native/*.dll", "_native/*.pyd"] if os.name == "nt" else ["_native/*.so"]
+)
 
 setup(
     packages=find_packages(where="python"),
     package_dir={"": "python"},
-    package_data=(
-        {}
-        if _CPU_ONLY
-        else {
-            "cplx_torch": [
-                "_native/*.dll",
-                "_native/*.pyd",
-                "_native/*.so",
-            ]
-        }
-    ),
+    package_data=({} if _CPU_ONLY else {"cplx_torch": _NATIVE_PATTERNS}),
     exclude_package_data=({"cplx_torch": ["_native/*"]} if _CPU_ONLY else {}),
     include_package_data=not _CPU_ONLY,
     cmdclass=CMDCLASS,

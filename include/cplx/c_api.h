@@ -34,6 +34,7 @@ typedef enum cplx_dtype_t {
     CPLX_DTYPE_CDOUBLE = 7,
     CPLX_DTYPE_I32 = 8,
     CPLX_DTYPE_U8 = 9,
+    CPLX_DTYPE_I8 = 10,
 } cplx_dtype_t;
 
 typedef struct cplx_tensor_desc_t {
@@ -704,6 +705,74 @@ CPLX_API int32_t cplx_spectral_filter_1d_fused(
     const cplx_tensor_desc_t* x,     /* [B, C, L] complex */
     const cplx_tensor_desc_t* h_ft,  /* [1, L] or [C, L] or [B, C, L] complex */
     const cplx_tensor_desc_t* out_y, /* [B, C, L] complex */
+    void* stream);
+
+/* Ozaki Scheme II (Chinese Remainder Theorem) INT8 Tensor Core FP64 GEMM codecs */
+CPLX_API int32_t cplx_ozaki_mod_encode(
+    const cplx_tensor_desc_t* x,       /* [R, C] f64 */
+    const cplx_tensor_desc_t* exps,    /* [R] (axis=0) or [C] (axis=1) i32 */
+    const cplx_tensor_desc_t* out_mod, /* [16, R, C] i8 centered residues */
+    int32_t axis,
+    int32_t beta,
+    void* stream);
+
+CPLX_API int32_t cplx_ozaki_crt_decode(
+    const cplx_tensor_desc_t* prod_mod, /* [16, M, N] i32 INT8 GEMM outputs */
+    const cplx_tensor_desc_t* ea,       /* [M] i32 */
+    const cplx_tensor_desc_t* eb,       /* [N] i32 */
+    const cplx_tensor_desc_t* out,      /* [M, N] f64 */
+    int32_t beta,
+    void* stream);
+
+/* 2D & 3D Exponential-of-Semicircle (ES) Bin-Sorted Shared-Memory NUFFT */
+CPLX_API int32_t cplx_nufft2d_es_interp_smem(
+    const cplx_tensor_desc_t* grid,        /* [B, Hg, Wg] complex */
+    const cplx_tensor_desc_t* traj_yx,     /* [M, 2] f32 */
+    const cplx_tensor_desc_t* pt_order,    /* [M] i32 */
+    const cplx_tensor_desc_t* bin_offsets, /* [num_bins + 1] i32 */
+    const cplx_tensor_desc_t* out_vals,    /* [B, M] complex */
+    int32_t J,
+    float beta,
+    int32_t tile_h,
+    int32_t tile_w,
+    void* stream);
+
+CPLX_API int32_t cplx_nufft2d_es_spread_smem(
+    const cplx_tensor_desc_t* vals,        /* [B, M] complex */
+    const cplx_tensor_desc_t* traj_yx,     /* [M, 2] f32 */
+    const cplx_tensor_desc_t* pt_order,    /* [M] i32 */
+    const cplx_tensor_desc_t* bin_offsets, /* [num_bins + 1] i32 */
+    const cplx_tensor_desc_t* out_grid,    /* [B, Hg, Wg] complex */
+    int32_t J,
+    float beta,
+    int32_t tile_h,
+    int32_t tile_w,
+    void* stream);
+
+CPLX_API int32_t cplx_nufft3d_es_interp_smem(
+    const cplx_tensor_desc_t* grid,        /* [B, Dg, Hg, Wg] complex */
+    const cplx_tensor_desc_t* traj_zyx,    /* [M, 3] f32 */
+    const cplx_tensor_desc_t* pt_order,    /* [M] i32 */
+    const cplx_tensor_desc_t* bin_offsets, /* [num_bins + 1] i32 */
+    const cplx_tensor_desc_t* out_vals,    /* [B, M] complex */
+    int32_t J,
+    float beta,
+    int32_t tile_d,
+    int32_t tile_h,
+    int32_t tile_w,
+    void* stream);
+
+CPLX_API int32_t cplx_nufft3d_es_spread_smem(
+    const cplx_tensor_desc_t* vals,        /* [B, M] complex */
+    const cplx_tensor_desc_t* traj_zyx,    /* [M, 3] f32 */
+    const cplx_tensor_desc_t* pt_order,    /* [M] i32 */
+    const cplx_tensor_desc_t* bin_offsets, /* [num_bins + 1] i32 */
+    const cplx_tensor_desc_t* out_grid,    /* [B, Dg, Hg, Wg] complex */
+    int32_t J,
+    float beta,
+    int32_t tile_d,
+    int32_t tile_h,
+    int32_t tile_w,
     void* stream);
 
 #ifdef __cplusplus

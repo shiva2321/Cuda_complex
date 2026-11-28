@@ -628,7 +628,7 @@ CPLX_HD inline void pow_df32_compute(float a, float b, float c, float d, float& 
         return;
     }
 
-    // High-accuracy df32 sincos(pi): 3-word Cody-Waite + df32 Taylor for |pi| <= 1e5, else angle-add sincosf.
+    // High-accuracy df32-reduced sincos(pi): 3-word Cody-Waite + compensated df32 head / FP32 tail (~31-bit accuracy).
     df32 cs_df{1.0f, 0.0f};
     df32 sn_df{0.0f, 0.0f};
     if (!pi_zero) {
@@ -640,21 +640,25 @@ CPLX_HD inline void pow_df32_compute(float a, float b, float c, float d, float& 
             r = df_sub(r, df_two_prod(fqk, kHp2));
             const df32 rr2 = df_mul(r, r);
             const float rr2f = rr2.hi;
+            const float rr4f = rr2f * rr2f;
 
+            // sin(r) = r - r^3/6 + r^5*(1/120 - r^2/5040 + r^4/362880 - r^6/39916800)
             float stail = 1.0f / 39916800.0f;
             stail = M::fma(-rr2f, stail, 1.0f / 362880.0f);
             stail = M::fma(-rr2f, stail, 1.0f / 5040.0f);
-            df32 sp = df_sub(kC1_120, df_mul_f(rr2, stail));
-            sp = df_sub(kC1_6, df_mul(rr2, sp));
-            sp = df_sub({1.0f, 0.0f}, df_mul(rr2, sp));
-            const df32 s_loc = df_mul(r, sp);
+            stail = M::fma(-rr2f, stail, 1.0f / 120.0f);
+            const df32 rr3 = df_mul(r, rr2);
+            df32 s_loc = df_sub(r, df_mul(rr3, kC1_6));
+            s_loc = df_add(s_loc, {r.hi * rr4f * stail, 0.0f});
 
+            // cos(r) = 1 - r^2/2 + r^4/24 - r^6*(1/720 - r^2/40320 + r^4/3628800)
             float ctail = 1.0f / 3628800.0f;
             ctail = M::fma(-rr2f, ctail, 1.0f / 40320.0f);
             ctail = M::fma(-rr2f, ctail, 1.0f / 720.0f);
-            df32 cp = df_sub(kC1_24, df_mul_f(rr2, ctail));
-            cp = df_sub({0.5f, 0.0f}, df_mul(rr2, cp));
-            const df32 c_loc = df_sub({1.0f, 0.0f}, df_mul(rr2, cp));
+            const df32 rr4 = df_mul(rr2, rr2);
+            df32 c_loc = df_sub({1.0f, 0.0f}, df_mul_f(rr2, 0.5f));
+            c_loc = df_add(c_loc, df_mul(rr4, kC1_24));
+            c_loc = df_sub(c_loc, {rr4f * rr2f * ctail, 0.0f});
 
             switch (qk & 3) {
                 case 0: sn_df = s_loc; cs_df = c_loc; break;
@@ -682,6 +686,7 @@ CPLX_HD inline void pow_df32_compute(float a, float b, float c, float d, float& 
         return;
     }
 
+    // exp(ew) = 1 + ew + ew^2/2 + ew^3*(1/6 + ew/24 + ew^2/120 + ew^3/720 + ew^4/5040 + ew^5/40320 + ew^6/362880)
     const int ke = static_cast<int>(M::fma(pr.hi, exp_params<float>::inv_ln2(), pr.hi >= 0.0f ? 0.5f : -0.5f));
     const df32 ew = df_sub(pr, df_mul_f(kLn2, static_cast<float>(ke)));
     const float wf = ew.hi;
@@ -689,22 +694,25 @@ CPLX_HD inline void pow_df32_compute(float a, float b, float c, float d, float& 
     etail = M::fma(etail, wf, 1.0f / 40320.0f);
     etail = M::fma(etail, wf, 1.0f / 5040.0f);
     etail = M::fma(etail, wf, 1.0f / 720.0f);
-    df32 ep = df_add(kC1_120, df_mul_f(ew, etail));
-    ep = df_add(kC1_24, df_mul(ew, ep));
-    ep = df_add(kC1_6, df_mul(ew, ep));
-    ep = df_add({0.5f, 0.0f}, df_mul(ew, ep));
-    ep = df_add({1.0f, 0.0f}, df_mul(ew, ep));
-    const df32 e_df = df_add({1.0f, 0.0f}, df_mul(ew, ep));
+    etail = M::fma(etail, wf, 1.0f / 120.0f);
+    etail = M::fma(etail, wf, 1.0f / 24.0f);
+    etail = M::fma(etail, wf, 1.0f / 6.0f);
+    const df32 ew2 = df_mul(ew, ew);
+    df32 e_df = df_add({1.0f, 0.0f}, ew);
+    e_df = df_add(e_df, df_mul_f(ew2, 0.5f));
+    e_df = df_add(e_df, {ew2.hi * wf * etail, 0.0f});
 
     const int ke1 = ke >> 1;
     const int ke2 = ke - ke1;
+    const float prod_re = M::fma(e_df.hi, cs_df.hi, M::fma(e_df.hi, cs_df.lo, e_df.lo * cs_df.hi));
+    const float prod_im = M::fma(e_df.hi, sn_df.hi, M::fma(e_df.hi, sn_df.lo, e_df.lo * sn_df.hi));
     out_re = (cs_df.hi == 0.0f && cs_df.lo == 0.0f)
         ? M::copysign(0.0f, cs_df.hi)
-        : M::scalbn(M::scalbn(df_mul(e_df, cs_df).hi, ke1), ke2);
+        : M::scalbn(M::scalbn(prod_re, ke1), ke2);
     out_im = pi_zero ? 0.0f
         : ((sn_df.hi == 0.0f && sn_df.lo == 0.0f)
             ? M::copysign(0.0f, sn_df.hi)
-            : M::scalbn(M::scalbn(df_mul(e_df, sn_df).hi, ke1), ke2));
+            : M::scalbn(M::scalbn(prod_im, ke1), ke2));
 }
 
 CPLX_HD inline void pow_double_compute(double a, double b, double c, double d, double& out_re, double& out_im) noexcept {

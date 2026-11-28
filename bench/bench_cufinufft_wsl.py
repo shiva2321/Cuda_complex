@@ -63,6 +63,44 @@ def _kb_deapo_1d(n: int, g: int, width_j: int, beta: float) -> cp.ndarray:
     return (1.0 / win).astype(cp.float32)
 
 
+def _es_deapo_1d(n: int, g: int, width_j: int, beta: float) -> cp.ndarray:
+    nodes, weights = np.polynomial.legendre.leggauss(32)
+    psi = np.exp(beta * (np.sqrt(np.maximum(1.0 - nodes * nodes, 0.0)) - 1.0))
+    u = (np.arange(n, dtype=np.float64) - (n // 2)) / float(g)
+    ft = (0.5 * width_j) * (np.cos(math.pi * width_j * u[:, None] * nodes[None, :]) @ (weights * psi))
+    return cp.asarray(1.0 / np.maximum(ft, 1e-12), dtype=cp.float32)
+
+
+def _make_es_plan_2d(traj_grid: cp.ndarray, gy: int, gx: int, th: int = 16, tw: int = 16) -> tuple[cp.ndarray, cp.ndarray]:
+    nby = (gy + th - 1) // th
+    nbx = (gx + tw - 1) // tw
+    by = cp.clip(cp.floor(traj_grid[:, 0]).astype(cp.int64) // th, 0, nby - 1)
+    bx = cp.clip(cp.floor(traj_grid[:, 1]).astype(cp.int64) // tw, 0, nbx - 1)
+    bin_id = by * nbx + bx
+    pt_order = cp.ascontiguousarray(cp.argsort(bin_id).astype(cp.int32))
+    counts = cp.bincount(bin_id, minlength=nby * nbx)
+    offsets = cp.zeros(nby * nbx + 1, dtype=cp.int32)
+    offsets[1:] = cp.cumsum(counts).astype(cp.int32)
+    return pt_order, offsets
+
+
+def _make_es_plan_3d(
+    traj_grid: cp.ndarray, gz: int, gy: int, gx: int, td: int = 8, th: int = 8, tw: int = 8
+) -> tuple[cp.ndarray, cp.ndarray]:
+    nbz = (gz + td - 1) // td
+    nby = (gy + th - 1) // th
+    nbx = (gx + tw - 1) // tw
+    bz = cp.clip(cp.floor(traj_grid[:, 0]).astype(cp.int64) // td, 0, nbz - 1)
+    by = cp.clip(cp.floor(traj_grid[:, 1]).astype(cp.int64) // th, 0, nby - 1)
+    bx = cp.clip(cp.floor(traj_grid[:, 2]).astype(cp.int64) // tw, 0, nbx - 1)
+    bin_id = (bz * nby + by) * nbx + bx
+    pt_order = cp.ascontiguousarray(cp.argsort(bin_id).astype(cp.int32))
+    counts = cp.bincount(bin_id, minlength=nbz * nby * nbx)
+    offsets = cp.zeros(nbz * nby * nbx + 1, dtype=cp.int32)
+    offsets[1:] = cp.cumsum(counts).astype(cp.int32)
+    return pt_order, offsets
+
+
 def _time_cupy_ms(fn: Callable[[], Any], warmup: int = 5, iters: int = 25) -> dict[str, float]:
     for _ in range(warmup):
         fn()
@@ -101,9 +139,12 @@ def _bench_2d(native: Any) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
 
     # cufinufft plans (pre-planned, standard scientific usage)
+    es_order, es_offsets = _make_es_plan_2d(traj_grid, 2 * H, 2 * W, 16, 16)
     for eps_label, eps, width_j in (("eps=1e-4 / J=4", 1e-4, 4), ("eps=1e-6 / J=6", 1e-6, 6)):
         beta = _default_kb_beta(width_j, 2.0)
         deapo = _kb_deapo_1d(H, 2 * H, width_j, beta)[:, None] * _kb_deapo_1d(W, 2 * W, width_j, beta)[None, :]
+        es_beta = 2.30 * width_j
+        es_deapo = _es_deapo_1d(H, 2 * H, width_j, es_beta)[:, None] * _es_deapo_1d(W, 2 * W, width_j, es_beta)[None, :]
         pad = cp.zeros((B, 2 * H, 2 * W), dtype=cp.complex64)
         out_k = cp.empty((B, M), dtype=cp.complex64)
         out_g = cp.empty((B, 2 * H, 2 * W), dtype=cp.complex64)
@@ -121,6 +162,24 @@ def _bench_2d(native: Any) -> list[dict[str, Any]]:
             vol = cp.fft.fftshift(cp.fft.ifft2(cp.fft.ifftshift(out_g, axes=(-2, -1)), norm="ortho"), axes=(-2, -1))
             return vol[:, y0 : y0 + H, x0 : x0 + W] * deapo[None, :, :]
 
+        def _es_fwd() -> cp.ndarray:
+            pad.fill(0)
+            pad[:, y0 : y0 + H, x0 : x0 + W] = img * es_deapo[None, :, :]
+            kgrid = cp.ascontiguousarray(cp.fft.fftshift(cp.fft.fft2(cp.fft.ifftshift(pad, axes=(-2, -1)), norm="ortho"), axes=(-2, -1)))
+            native.nufft2d_es_interp_smem(
+                kgrid.__dlpack__(), traj_grid.__dlpack__(), es_order.__dlpack__(), es_offsets.__dlpack__(),
+                out_k.__dlpack__(), width_j, es_beta, 16, 16, stream_ptr
+            )
+            return out_k
+
+        def _es_adj() -> cp.ndarray:
+            native.nufft2d_es_spread_smem(
+                kvals_in.__dlpack__(), traj_grid.__dlpack__(), es_order.__dlpack__(), es_offsets.__dlpack__(),
+                out_g.__dlpack__(), width_j, es_beta, 16, 16, stream_ptr
+            )
+            vol = cp.fft.fftshift(cp.fft.ifft2(cp.fft.ifftshift(out_g, axes=(-2, -1)), norm="ortho"), axes=(-2, -1))
+            return vol[:, y0 : y0 + H, x0 : x0 + W] * es_deapo[None, :, :]
+
         # cufinufft Type 2 (fwd: uniform -> non-uniform) and Type 1 (adj: non-uniform -> uniform)
         plan_t2 = cufinufft.Plan(2, (H, W), n_trans=B, eps=eps, dtype=np.complex64, isign=-1)
         plan_t2.setpts(ky, kx)
@@ -131,37 +190,51 @@ def _bench_2d(native: Any) -> list[dict[str, Any]]:
         cf_out_img = cp.empty((B, H, W), dtype=cp.complex64)
 
         t_cplx_f = _time_cupy_ms(_cplx_fwd)
+        t_es_f = _time_cupy_ms(_es_fwd)
         t_cf_f = _time_cupy_ms(lambda: plan_t2.execute(img, cf_out_k))
         # Compare accuracy (accounting for ortho norm sqrt(4*H*W))
         y_cplx = _cplx_fwd() * math.sqrt(4 * H * W)
+        y_es = _es_fwd() * math.sqrt(4 * H * W)
         y_cf = plan_t2.execute(img, cf_out_k)
         rel_diff_f = float(cp.linalg.norm(y_cplx - y_cf) / cp.linalg.norm(y_cf))
+        es_rel_diff_f = float(cp.linalg.norm(y_es - y_cf) / cp.linalg.norm(y_cf))
 
         rows.append({
             "op": f"nufft2d_fwd ({eps_label})",
             "shape": f"B={B}, {H}x{W}, M={M}",
             "cplx_ms": t_cplx_f["median_ms"],
+            "es_cplx_ms": t_es_f["median_ms"],
             "cufinufft_ms": t_cf_f["median_ms"],
             "ratio_cufinufft_over_cplx": t_cf_f["median_ms"] / t_cplx_f["median_ms"],
+            "ratio_cufinufft_over_es": t_cf_f["median_ms"] / t_es_f["median_ms"],
             "rel_l2_diff_vs_cufinufft": rel_diff_f,
+            "es_rel_l2_diff_vs_cufinufft": es_rel_diff_f,
             "cplx_stats": t_cplx_f,
+            "es_stats": t_es_f,
             "cufinufft_stats": t_cf_f,
         })
 
         t_cplx_a = _time_cupy_ms(_cplx_adj)
+        t_es_a = _time_cupy_ms(_es_adj)
         t_cf_a = _time_cupy_ms(lambda: plan_t1.execute(kvals_in, cf_out_img))
         r_cplx = _cplx_adj() * math.sqrt(4 * H * W)
+        r_es = _es_adj() * math.sqrt(4 * H * W)
         r_cf = plan_t1.execute(kvals_in, cf_out_img)
         rel_diff_a = float(cp.linalg.norm(r_cplx - r_cf) / cp.linalg.norm(r_cf))
+        es_rel_diff_a = float(cp.linalg.norm(r_es - r_cf) / cp.linalg.norm(r_cf))
 
         rows.append({
             "op": f"nufft2d_adj ({eps_label})",
             "shape": f"B={B}, {H}x{W}, M={M}",
             "cplx_ms": t_cplx_a["median_ms"],
+            "es_cplx_ms": t_es_a["median_ms"],
             "cufinufft_ms": t_cf_a["median_ms"],
             "ratio_cufinufft_over_cplx": t_cf_a["median_ms"] / t_cplx_a["median_ms"],
+            "ratio_cufinufft_over_es": t_cf_a["median_ms"] / t_es_a["median_ms"],
             "rel_l2_diff_vs_cufinufft": rel_diff_a,
+            "es_rel_l2_diff_vs_cufinufft": es_rel_diff_a,
             "cplx_stats": t_cplx_a,
+            "es_stats": t_es_a,
             "cufinufft_stats": t_cf_a,
         })
 
@@ -185,12 +258,19 @@ def _bench_3d(native: Any) -> list[dict[str, Any]]:
     stream_ptr = int(cp.cuda.get_current_stream().ptr)
 
     rows: list[dict[str, Any]] = []
+    es_order, es_offsets = _make_es_plan_3d(traj_grid, 2 * D, 2 * H, 2 * W, 8, 8, 8)
     for eps_label, eps, width_j in (("eps=1e-4 / J=4", 1e-4, 4), ("eps=1e-6 / J=6", 1e-6, 6)):
         beta = _default_kb_beta(width_j, 2.0)
         deapo = (
             _kb_deapo_1d(D, 2 * D, width_j, beta)[:, None, None]
             * _kb_deapo_1d(H, 2 * H, width_j, beta)[None, :, None]
             * _kb_deapo_1d(W, 2 * W, width_j, beta)[None, None, :]
+        )
+        es_beta = 2.30 * width_j
+        es_deapo = (
+            _es_deapo_1d(D, 2 * D, width_j, es_beta)[:, None, None]
+            * _es_deapo_1d(H, 2 * H, width_j, es_beta)[None, :, None]
+            * _es_deapo_1d(W, 2 * W, width_j, es_beta)[None, None, :]
         )
         pad = cp.zeros((B, 2 * D, 2 * H, 2 * W), dtype=cp.complex64)
         out_k = cp.empty((B, M), dtype=cp.complex64)
@@ -209,6 +289,24 @@ def _bench_3d(native: Any) -> list[dict[str, Any]]:
             v = cp.fft.fftshift(cp.fft.ifftn(cp.fft.ifftshift(out_g, axes=(-3, -2, -1)), axes=(-3, -2, -1), norm="ortho"), axes=(-3, -2, -1))
             return v[:, z0 : z0 + D, y0 : y0 + H, x0 : x0 + W] * deapo[None, :, :, :]
 
+        def _es_fwd() -> cp.ndarray:
+            pad.fill(0)
+            pad[:, z0 : z0 + D, y0 : y0 + H, x0 : x0 + W] = vol * es_deapo[None, :, :, :]
+            kgrid = cp.ascontiguousarray(cp.fft.fftshift(cp.fft.fftn(cp.fft.ifftshift(pad, axes=(-3, -2, -1)), axes=(-3, -2, -1), norm="ortho"), axes=(-3, -2, -1)))
+            native.nufft3d_es_interp_smem(
+                kgrid.__dlpack__(), traj_grid.__dlpack__(), es_order.__dlpack__(), es_offsets.__dlpack__(),
+                out_k.__dlpack__(), width_j, es_beta, 8, 8, 8, stream_ptr
+            )
+            return out_k
+
+        def _es_adj() -> cp.ndarray:
+            native.nufft3d_es_spread_smem(
+                kvals_in.__dlpack__(), traj_grid.__dlpack__(), es_order.__dlpack__(), es_offsets.__dlpack__(),
+                out_g.__dlpack__(), width_j, es_beta, 8, 8, 8, stream_ptr
+            )
+            v = cp.fft.fftshift(cp.fft.ifftn(cp.fft.ifftshift(out_g, axes=(-3, -2, -1)), axes=(-3, -2, -1), norm="ortho"), axes=(-3, -2, -1))
+            return v[:, z0 : z0 + D, y0 : y0 + H, x0 : x0 + W] * es_deapo[None, :, :, :]
+
         plan_t2 = cufinufft.Plan(2, (D, H, W), n_trans=B, eps=eps, dtype=np.complex64, isign=-1)
         plan_t2.setpts(kz, ky, kx)
         cf_out_k = cp.empty((B, M), dtype=cp.complex64)
@@ -218,36 +316,50 @@ def _bench_3d(native: Any) -> list[dict[str, Any]]:
         cf_out_vol = cp.empty((B, D, H, W), dtype=cp.complex64)
 
         t_cplx_f = _time_cupy_ms(_cplx_fwd)
+        t_es_f = _time_cupy_ms(_es_fwd)
         t_cf_f = _time_cupy_ms(lambda: plan_t2.execute(vol, cf_out_k))
         y_cplx = _cplx_fwd() * math.sqrt(8 * D * H * W)
+        y_es = _es_fwd() * math.sqrt(8 * D * H * W)
         y_cf = plan_t2.execute(vol, cf_out_k)
         rel_diff_f = float(cp.linalg.norm(y_cplx - y_cf) / cp.linalg.norm(y_cf))
+        es_rel_diff_f = float(cp.linalg.norm(y_es - y_cf) / cp.linalg.norm(y_cf))
 
         rows.append({
             "op": f"nufft3d_fwd ({eps_label})",
             "shape": f"B={B}, {D}x{H}x{W}, M={M}",
             "cplx_ms": t_cplx_f["median_ms"],
+            "es_cplx_ms": t_es_f["median_ms"],
             "cufinufft_ms": t_cf_f["median_ms"],
             "ratio_cufinufft_over_cplx": t_cf_f["median_ms"] / t_cplx_f["median_ms"],
+            "ratio_cufinufft_over_es": t_cf_f["median_ms"] / t_es_f["median_ms"],
             "rel_l2_diff_vs_cufinufft": rel_diff_f,
+            "es_rel_l2_diff_vs_cufinufft": es_rel_diff_f,
             "cplx_stats": t_cplx_f,
+            "es_stats": t_es_f,
             "cufinufft_stats": t_cf_f,
         })
 
         t_cplx_a = _time_cupy_ms(_cplx_adj)
+        t_es_a = _time_cupy_ms(_es_adj)
         t_cf_a = _time_cupy_ms(lambda: plan_t1.execute(kvals_in, cf_out_vol))
         r_cplx = _cplx_adj() * math.sqrt(8 * D * H * W)
+        r_es = _es_adj() * math.sqrt(8 * D * H * W)
         r_cf = plan_t1.execute(kvals_in, cf_out_vol)
         rel_diff_a = float(cp.linalg.norm(r_cplx - r_cf) / cp.linalg.norm(r_cf))
+        es_rel_diff_a = float(cp.linalg.norm(r_es - r_cf) / cp.linalg.norm(r_cf))
 
         rows.append({
             "op": f"nufft3d_adj ({eps_label})",
             "shape": f"B={B}, {D}x{H}x{W}, M={M}",
             "cplx_ms": t_cplx_a["median_ms"],
+            "es_cplx_ms": t_es_a["median_ms"],
             "cufinufft_ms": t_cf_a["median_ms"],
             "ratio_cufinufft_over_cplx": t_cf_a["median_ms"] / t_cplx_a["median_ms"],
+            "ratio_cufinufft_over_es": t_cf_a["median_ms"] / t_es_a["median_ms"],
             "rel_l2_diff_vs_cufinufft": rel_diff_a,
+            "es_rel_l2_diff_vs_cufinufft": es_rel_diff_a,
             "cplx_stats": t_cplx_a,
+            "es_stats": t_es_a,
             "cufinufft_stats": t_cf_a,
         })
 
@@ -280,8 +392,8 @@ def main() -> int:
         for r in results[sec]:
             print(
                 f"  {r['op']:<28s} | {r['shape']:<24s} | "
-                f"cplx={r['cplx_ms']:6.3f} ms | cufinufft={r['cufinufft_ms']:6.3f} ms | "
-                f"ratio(cf/cplx)={r['ratio_cufinufft_over_cplx']:5.2f}x | rel_diff={r['rel_l2_diff_vs_cufinufft']:.2e}"
+                f"kb={r['cplx_ms']:6.3f} ms | es={r['es_cplx_ms']:6.3f} ms | cf={r['cufinufft_ms']:6.3f} ms | "
+                f"cf/es={r['ratio_cufinufft_over_es']:5.2f}x | es_diff={r['es_rel_l2_diff_vs_cufinufft']:.2e}"
             )
     print(f"\nWrote {OUT_PATH}")
     return 0

@@ -7,7 +7,9 @@ import importlib.util
 from . import cupy_api as cupy_api
 from ._loader import is_native_available, load_native
 
-__all__ = ["is_native_available", "load_native", "cupy_api"]
+__version__ = "0.4.0"
+
+__all__ = ["__version__", "is_native_available", "load_native", "cupy_api"]
 
 if importlib.util.find_spec("torch") is not None:
     from . import audio as audio
@@ -31,7 +33,18 @@ if importlib.util.find_spec("torch") is not None:
     from ._custom_ops import register_custom_ops
     from .device import gpu_info, supports_bf16_tensor_cores, supports_wmma_flash_attention
     from .linalg import hermitian_eigh, unitary_polar_project
-    from .mri import KbNufft2d, KbNufft2dAdjoint, KbNufft3d, KbNufft3dAdjoint
+    from .mri import (
+        EsNufft2d,
+        EsNufft2dAdjoint,
+        EsNufft3d,
+        EsNufft3dAdjoint,
+        KbNufft2d,
+        KbNufft2dAdjoint,
+        KbNufft3d,
+        KbNufft3dAdjoint,
+        NufftPlan2d,
+        NufftPlan3d,
+    )
     from .quant import ComplexPolarQuantLinear, polar_dequantize, polar_quantize
     from .functional import (
         cardioid,
@@ -59,6 +72,7 @@ if importlib.util.find_spec("torch") is not None:
         mod_swiglu,
         mod_tanh,
         modrelu,
+        ozaki_fp64_matmul,
         rotary,
         split_3m,
         split_gelu,
@@ -126,6 +140,13 @@ if importlib.util.find_spec("torch") is not None:
         "KbNufft2dAdjoint",
         "KbNufft3d",
         "KbNufft3dAdjoint",
+        "EsNufft2d",
+        "EsNufft2dAdjoint",
+        "EsNufft3d",
+        "EsNufft3dAdjoint",
+        "NufftPlan2d",
+        "NufftPlan3d",
+        "ozaki_fp64_matmul",
         "spectral_filter_1d",
         "ComplexSpectralFilter1d",
         "functional",

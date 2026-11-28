@@ -67,9 +67,9 @@ def hermitian_eigh(
     Args:
         A: Hermitian complex tensor of shape ``[..., N, N]``.
         max_sweeps: Maximum Cyclic Jacobi sweeps for the warp-cooperative CUDA kernel (``1 <= N <= 16``).
-        backend: ``"auto"`` (warp kernel for ``1 <= N <= 6`` on CUDA where it beats cuSOLVER,
-            ``torch.linalg.eigh`` otherwise), ``"warp"`` (force warp kernel for ``1 <= N <= 16``),
-            or ``"cusolver"`` (always use ``torch.linalg.eigh``).
+        backend: ``"auto"`` (warp kernel for ``1 <= N <= 8`` on CUDA where parallel Brent-Luk
+            Jacobi beats cuSOLVER, ``torch.linalg.eigh`` otherwise), ``"warp"`` (force warp kernel
+            for ``1 <= N <= 16``), or ``"cusolver"`` (always use ``torch.linalg.eigh``).
 
     Returns:
         ``(evals, evecs)`` where ``evals`` has shape ``[..., N]`` (ascending real) and
@@ -84,7 +84,7 @@ def hermitian_eigh(
         use_cuda_native(A)
         and A.dtype in (torch.cfloat, torch.cdouble)
         and (
-            (backend == "auto" and 1 <= N <= 6)
+            (backend == "auto" and 1 <= N <= 8)
             or (backend == "warp" and 1 <= N <= 16)
         )
     )
