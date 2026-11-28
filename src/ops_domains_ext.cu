@@ -1753,7 +1753,11 @@ __global__ void polar_dequantize_kernel(const uint8_t* __restrict__ codes,
         cycles = static_cast<float>(codes[idx]) * (1.0f / 256.0f);
     }
     float s, c;
+#if defined(CUDART_VERSION) && (CUDART_VERSION >= 13050)
     __sincos2pif(cycles, &s, &c);
+#else
+    sincospif(2.0f * cycles, &s, &c);
+#endif
     cplx::internal::cplx_io<Z>::store(out_z + idx, cplx::cfloat(mag * c, mag * s));
 }
 

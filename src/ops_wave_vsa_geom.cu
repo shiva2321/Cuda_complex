@@ -317,7 +317,7 @@ struct WmmaTraits<0> {
 #else
     using FragT = __half;
 #endif
-    static constexpr int kKStep = 8;
+    [[maybe_unused]] static constexpr int kKStep = 8;
     static constexpr int kPad = 4;
     static constexpr int kSld = 36;
     __device__ __forceinline__ static float to_elem(float x) {
@@ -349,7 +349,7 @@ struct WmmaTraits<2> {
 #else
     using FragT = __half;
 #endif
-    static constexpr int kKStep = 16;
+    [[maybe_unused]] static constexpr int kKStep = 16;
     static constexpr int kPad = 8;
     static constexpr int kSld = 40;
     __device__ __forceinline__ static __nv_bfloat16 to_elem(float x) {
@@ -1003,6 +1003,14 @@ __global__ void complex_attn_abs_wmma_bwd_kernel(const Z* __restrict__ q,
 // 3. Wave & Wavenumber Kernels (cis / Angular Spectrum / 3D Green's Sum)
 // =========================================================================
 
+static __device__ __forceinline__ void cplx_fast_sincos2pif(float cycles, float* s, float* c) {
+#if defined(CUDART_VERSION) && (CUDART_VERSION >= 13050)
+    __sincos2pif(cycles, s, c);
+#else
+    sincospif(2.0f * cycles, s, c);
+#endif
+}
+
 template <typename R, typename Z, bool CyclesMode, bool FastApprox>
 __global__ void cis_kernel(const R* __restrict__ angles, Z* __restrict__ out_z, int64_t n) {
     const int64_t i = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -1021,7 +1029,7 @@ __global__ void cis_kernel(const R* __restrict__ angles, Z* __restrict__ out_z, 
         float s, c;
         if constexpr (CyclesMode) {
             if constexpr (FastApprox) {
-                __sincos2pif(x, &s, &c);
+                cplx_fast_sincos2pif(x, &s, &c);
             } else {
                 sincosf(x * 6.28318530717958647692f, &s, &c);
             }
@@ -1064,7 +1072,7 @@ __global__ void angular_spectrum_fwd_kernel(const Z* __restrict__ field_in,
         const float phase = kz * z_dist;
         float s, c;
         if constexpr (FastPhase) {
-            __sincos2pif(phase * 0.15915494309189533577f, &s, &c);
+            cplx_fast_sincos2pif(phase * 0.15915494309189533577f, &s, &c);
         } else {
             sincosf(phase, &s, &c);
         }
@@ -1125,7 +1133,7 @@ __global__ void greens_3d_fwd_kernel(const float* __restrict__ targets, /* [M, 3
                 const float kr = k * r;
                 float s, c;
                 if constexpr (FastPhase) {
-                    __sincos2pif(kr * 0.15915494309189533577f, &s, &c);
+                    cplx_fast_sincos2pif(kr * 0.15915494309189533577f, &s, &c);
                 } else {
                     sincosf(kr, &s, &c);
                 }
