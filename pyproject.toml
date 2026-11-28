@@ -8,7 +8,7 @@ version = "0.3.0"
 description = "IEEE-safe C++20/CUDA complex arithmetic, fused CUDA neural/domain ops, and zero-copy PyTorch complex layers"
 readme = "README.md"
 requires-python = ">=3.11"
-license = "GPL-3.0-or-later"
+license = "Apache-2.0"
 keywords = ["cuda", "complex", "pytorch", "cvnn", "nufft", "sar", "mimo", "vsa", "quantum", "fft"]
 classifiers = [
     "Development Status :: 4 - Beta",

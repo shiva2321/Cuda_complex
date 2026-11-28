@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 618" width="920" height="618" role="img" aria-label="v0.3.0 New CUDA Kernels: Measured Speedups &amp; Honest Crossover (Log Scale)">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 738" width="960" height="738" role="img" aria-label="v0.3.0 CUDA Kernels: Measured Speedups &amp; Honest Crossover (Log Scale)">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0%" stop-color="#0b1220"/>
@@ -27,85 +27,100 @@
       .note { font: 400 11px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #94a3b8; }
       .val { font: 700 12.5px 'JetBrains Mono', Consolas, monospace; fill: #f8fafc; }
       .axis { font: 500 11px 'JetBrains Mono', Consolas, monospace; fill: #94a3b8; }
+      .leg { font: 500 11px 'Segoe UI', system-ui, -apple-system, sans-serif; fill: #cbd5e1; }
     </style>
   </defs>
-  <rect width="920" height="618" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
-  <text x="26" y="34" class="title">v0.3.0 New CUDA Kernels: Measured Speedups &amp; Honest Crossover (Log Scale)</text>
+  <rect x="1" y="1" width="958" height="736" rx="14" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
+  <text x="26" y="34" class="title">v0.3.0 CUDA Kernels: Measured Speedups &amp; Honest Crossover (Log Scale)</text>
   <text x="26" y="54" class="sub">Measured on NVIDIA GeForce RTX 3060 (sm_86) | PyTorch 2.15.0+cu132 | median CUDA event timing</text>
-  <line x1="376.4" y1="70" x2="376.4" y2="556" stroke="#475569" stroke-width="1" stroke-dasharray="4 4"/>
-  <text x="376.4" y="574" text-anchor="middle" class="axis">1x</text>
-  <line x1="442.8" y1="70" x2="442.8" y2="556" stroke="#1e293b" stroke-width="1"/>
-  <text x="442.8" y="574" text-anchor="middle" class="axis">2x</text>
-  <line x1="530.5" y1="70" x2="530.5" y2="556" stroke="#1e293b" stroke-width="1"/>
-  <text x="530.5" y="574" text-anchor="middle" class="axis">5x</text>
-  <line x1="596.9" y1="70" x2="596.9" y2="556" stroke="#1e293b" stroke-width="1"/>
-  <text x="596.9" y="574" text-anchor="middle" class="axis">10x</text>
-  <line x1="663.3" y1="70" x2="663.3" y2="556" stroke="#1e293b" stroke-width="1"/>
-  <text x="663.3" y="574" text-anchor="middle" class="axis">20x</text>
-  <line x1="751.0" y1="70" x2="751.0" y2="556" stroke="#1e293b" stroke-width="1"/>
-  <text x="751.0" y="574" text-anchor="middle" class="axis">50x</text>
-  <rect x="18" y="76" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
-  <text x="26" y="92" class="lbl">KbNufft3d Interp (64^3 grid, 32k pts)</text>
-  <text x="26" y="104" class="note">0.743 ms vs Eager PyTorch GPU KB (23.130 ms)</text>
-  <rect x="310" y="83" width="395.6" height="18" rx="5" fill="url(#barTeal)"/>
-  <text x="713.6" y="96" class="val">31.13x</text>
-  <text x="26" y="126" class="lbl">Polar Quantize 8-bit (4.19M cfloat)</text>
-  <text x="26" y="138" class="note">0.182 ms vs Eager PyTorch GPU (10.724 ms)</text>
-  <rect x="310" y="117" width="456.6" height="18" rx="5" fill="url(#barCyan)"/>
-  <text x="774.6" y="130" class="val">58.84x</text>
-  <rect x="18" y="144" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
-  <text x="26" y="160" class="lbl">Polar Quantize 16-bit (4.19M cfloat)</text>
-  <text x="26" y="172" class="note">0.188 ms vs Eager PyTorch GPU (4.556 ms)</text>
-  <rect x="310" y="151" width="371.5" height="18" rx="5" fill="url(#barCyan)"/>
-  <text x="689.5" y="164" class="val">24.18x</text>
-  <text x="26" y="194" class="lbl">KbNufft3d Spread (64^3 grid, 32k pts)</text>
-  <text x="26" y="206" class="note">1.418 ms vs Eager PyTorch GPU KB (26.423 ms)</text>
-  <rect x="310" y="185" width="346.5" height="18" rx="5" fill="url(#barTeal)"/>
-  <text x="664.5" y="198" class="val">18.63x</text>
-  <rect x="18" y="212" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
-  <text x="26" y="228" class="lbl">Phase-Only Quantize 8-bit (FHRR)</text>
-  <text x="26" y="240" class="note">0.175 ms vs Eager PyTorch GPU (2.935 ms)</text>
-  <rect x="310" y="219" width="336.4" height="18" rx="5" fill="url(#barCyan)"/>
-  <text x="654.4" y="232" class="val">16.76x</text>
-  <text x="26" y="262" class="lbl">Polar Dequantize 8-bit (4.19M cfloat)</text>
-  <text x="26" y="274" class="note">0.163 ms vs Eager PyTorch GPU (2.659 ms)</text>
-  <rect x="310" y="253" width="333.9" height="18" rx="5" fill="url(#barCyan)"/>
-  <text x="651.9" y="266" class="val">16.33x</text>
-  <rect x="18" y="280" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
-  <text x="26" y="296" class="lbl">Hermitian eigh warp N=2 (B=4096)</text>
-  <text x="26" y="308" class="note">0.063 ms vs torch.linalg.eigh (cuSOLVER) (0.367 ms)</text>
-  <rect x="310" y="287" width="234.5" height="18" rx="5" fill="url(#barTeal)"/>
-  <text x="552.5" y="300" class="val">5.79x</text>
-  <text x="26" y="330" class="lbl">abs_flash_fp16 fwd (S=2048, O(1) VRAM)</text>
-  <text x="26" y="342" class="note">7.405 ms vs abs (chunked cuBLAS) (47.796 ms)</text>
-  <rect x="310" y="321" width="245.0" height="18" rx="5" fill="url(#barAmber)"/>
-  <text x="563.0" y="334" class="val">6.45x</text>
-  <rect x="18" y="348" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
-  <text x="26" y="364" class="lbl">abs_flash_bf16 fwd (S=2048, O(1) VRAM)</text>
-  <text x="26" y="376" class="note">8.205 ms vs abs (chunked cuBLAS) (47.796 ms)</text>
-  <rect x="310" y="355" width="235.1" height="18" rx="5" fill="url(#barAmber)"/>
-  <text x="553.1" y="368" class="val">5.83x</text>
-  <text x="26" y="398" class="lbl">abs_flash_fp16 fwd+bwd (S=2048, tiled)</text>
-  <text x="26" y="410" class="note">38.289 ms vs abs (chunked cuBLAS) (131.285 ms)</text>
-  <rect x="310" y="389" width="184.4" height="18" rx="5" fill="url(#barAmber)"/>
-  <text x="502.4" y="402" class="val">3.43x</text>
-  <rect x="18" y="416" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
-  <text x="26" y="432" class="lbl">Hermitian eigh warp N=4 (B=4096)</text>
-  <text x="26" y="444" class="note">0.260 ms vs torch.linalg.eigh (cuSOLVER) (0.662 ms)</text>
-  <rect x="310" y="423" width="155.8" height="18" rx="5" fill="url(#barTeal)"/>
-  <text x="473.8" y="436" class="val">2.54x</text>
-  <text x="26" y="466" class="lbl">Fused SMEM 1D Spectral Filter (L=256)</text>
-  <text x="26" y="478" class="note">0.160 ms vs torch.fft (cuFFT fft+mul+ifft) (0.231 ms)</text>
-  <rect x="310" y="457" width="101.8" height="18" rx="5" fill="url(#barCyan)"/>
-  <text x="419.8" y="470" class="val">1.45x</text>
-  <rect x="18" y="484" width="884" height="30" rx="6" fill="#0f172a" opacity="0.55"/>
-  <text x="26" y="500" class="lbl">Fused SMEM 1D Spectral Filter (L=512)</text>
-  <text x="26" y="512" class="note">0.316 ms vs torch.fft (cuFFT fft+mul+ifft) (0.440 ms)</text>
-  <rect x="310" y="491" width="98.0" height="18" rx="5" fill="url(#barCyan)"/>
-  <text x="416.0" y="504" class="val">1.39x</text>
-  <text x="26" y="534" class="lbl">Hermitian eigh warp N=8 (auto-&gt;cuSOLVER)</text>
-  <text x="26" y="546" class="note">1.299 ms vs torch.linalg.eigh (cuSOLVER) (1.251 ms)</text>
-  <rect x="310" y="525" width="62.7" height="18" rx="5" fill="url(#barRose)"/>
-  <text x="380.7" y="538" class="val">0.96x</text>
-  <text x="26" y="604" class="note">Source: reports/bench/v03_speedups.json (auto-generated by scripts/gen_charts.py). Red bar shows honest warp crossover (backend=&#x27;auto&#x27; uses cuSOLVER for N&gt;6).</text>
+  <rect x="26" y="66" width="11" height="11" rx="3" fill="#38bdf8"/>
+  <text x="42" y="75.5" class="leg">Quant &amp; Spectral</text>
+  <rect x="169.6" y="66" width="11" height="11" rx="3" fill="#34d399"/>
+  <text x="185.6" y="75.5" class="leg">3D NUFFT &amp; Linalg</text>
+  <rect x="319.79999999999995" y="66" width="11" height="11" rx="3" fill="#fbbf24"/>
+  <text x="335.79999999999995" y="75.5" class="leg">WMMA Flash Attention</text>
+  <rect x="489.79999999999995" y="66" width="11" height="11" rx="3" fill="#fb7185"/>
+  <text x="505.79999999999995" y="75.5" class="leg">Crossover (&lt;1x; auto delegates)</text>
+  <line x1="433.1" y1="88" x2="433.1" y2="678" stroke="#64748b" stroke-width="1" stroke-dasharray="4 4"/>
+  <text x="433.1" y="696" text-anchor="middle" class="axis">1x</text>
+  <line x1="501.3" y1="88" x2="501.3" y2="678" stroke="#1e293b" stroke-width="1"/>
+  <text x="501.3" y="696" text-anchor="middle" class="axis">2x</text>
+  <line x1="591.4" y1="88" x2="591.4" y2="678" stroke="#1e293b" stroke-width="1"/>
+  <text x="591.4" y="696" text-anchor="middle" class="axis">5x</text>
+  <line x1="659.5" y1="88" x2="659.5" y2="678" stroke="#1e293b" stroke-width="1"/>
+  <text x="659.5" y="696" text-anchor="middle" class="axis">10x</text>
+  <line x1="727.6" y1="88" x2="727.6" y2="678" stroke="#1e293b" stroke-width="1"/>
+  <text x="727.6" y="696" text-anchor="middle" class="axis">20x</text>
+  <line x1="817.7" y1="88" x2="817.7" y2="678" stroke="#1e293b" stroke-width="1"/>
+  <text x="817.7" y="696" text-anchor="middle" class="axis">50x</text>
+  <rect x="18" y="94" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="109" class="lbl">Polar Quantize 8-bit (4.19M cfloat)</text>
+  <text x="26" y="123" class="note">0.18 ms vs eager GPU (10.72 ms)</text>
+  <rect x="365" y="103" width="468.7" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="842.7" y="116" class="val" fill="#f8fafc">58.84x</text>
+  <text x="26" y="147" class="lbl">KbNufft3d Interp (64^3 grid, 32k pts)</text>
+  <text x="26" y="161" class="note">0.74 ms vs eager 3D KB (23.13 ms)</text>
+  <rect x="365" y="141" width="406.1" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="780.1" y="154" class="val" fill="#f8fafc">31.13x</text>
+  <rect x="18" y="170" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="185" class="lbl">Polar Quantize 16-bit (4.19M cfloat)</text>
+  <text x="26" y="199" class="note">0.19 ms vs eager GPU (4.56 ms)</text>
+  <rect x="365" y="179" width="381.3" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="755.3" y="192" class="val" fill="#f8fafc">24.18x</text>
+  <text x="26" y="223" class="lbl">KbNufft3d Spread (64^3 grid, 32k pts)</text>
+  <text x="26" y="237" class="note">1.42 ms vs eager 3D KB (26.42 ms)</text>
+  <rect x="365" y="217" width="355.7" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="729.7" y="230" class="val" fill="#f8fafc">18.63x</text>
+  <rect x="18" y="246" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="261" class="lbl">Phase-Only Quantize 8-bit (FHRR)</text>
+  <text x="26" y="275" class="note">0.18 ms vs eager GPU (2.93 ms)</text>
+  <rect x="365" y="255" width="345.3" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="719.3" y="268" class="val" fill="#f8fafc">16.76x</text>
+  <text x="26" y="299" class="lbl">Polar Dequantize 8-bit (4.19M cfloat)</text>
+  <text x="26" y="313" class="note">0.16 ms vs eager GPU (2.66 ms)</text>
+  <rect x="365" y="293" width="342.7" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="716.7" y="306" class="val" fill="#f8fafc">16.33x</text>
+  <rect x="18" y="322" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="337" class="lbl">abs_flash_fp16 fwd (S=2048, O(1) VRAM)</text>
+  <text x="26" y="351" class="note">7.41 ms vs chunked cuBLAS (47.80 ms)</text>
+  <rect x="365" y="331" width="251.5" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="625.5" y="344" class="val" fill="#f8fafc">6.45x</text>
+  <text x="26" y="375" class="lbl">abs_flash_bf16 fwd (S=2048, O(1) VRAM)</text>
+  <text x="26" y="389" class="note">8.21 ms vs chunked cuBLAS (47.80 ms)</text>
+  <rect x="365" y="369" width="241.4" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="615.4" y="382" class="val" fill="#f8fafc">5.83x</text>
+  <rect x="18" y="398" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="413" class="lbl">Hermitian eigh warp N=2 (B=4096)</text>
+  <text x="26" y="427" class="note">0.06 ms vs cuSOLVER (0.37 ms)</text>
+  <rect x="365" y="407" width="240.7" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="614.7" y="420" class="val" fill="#f8fafc">5.79x</text>
+  <text x="26" y="451" class="lbl">abs_flash_fp16 fwd+bwd (S=2048)</text>
+  <text x="26" y="465" class="note">38.29 ms vs chunked cuBLAS (131.28 ms)</text>
+  <rect x="365" y="445" width="189.3" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="563.3" y="458" class="val" fill="#f8fafc">3.43x</text>
+  <rect x="18" y="474" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="489" class="lbl">abs_flash TF32 fwd (S=2048, O(1) VRAM)</text>
+  <text x="26" y="503" class="note">14.34 ms vs chunked cuBLAS (47.80 ms)</text>
+  <rect x="365" y="483" width="186.5" height="18" rx="5" fill="url(#barAmber)"/>
+  <text x="560.5" y="496" class="val" fill="#f8fafc">3.33x</text>
+  <text x="26" y="527" class="lbl">Hermitian eigh warp N=4 (B=4096)</text>
+  <text x="26" y="541" class="note">0.26 ms vs cuSOLVER (0.66 ms)</text>
+  <rect x="365" y="521" width="159.9" height="18" rx="5" fill="url(#barTeal)"/>
+  <text x="533.9" y="534" class="val" fill="#f8fafc">2.54x</text>
+  <rect x="18" y="550" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="565" class="lbl">Fused SMEM 1D Spectral Filter (L=256)</text>
+  <text x="26" y="579" class="note">0.16 ms vs cuFFT 3-pass (0.23 ms)</text>
+  <rect x="365" y="559" width="104.5" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="478.5" y="572" class="val" fill="#f8fafc">1.45x</text>
+  <text x="26" y="603" class="lbl">Fused SMEM 1D Spectral Filter (L=512)</text>
+  <text x="26" y="617" class="note">0.32 ms vs cuFFT 3-pass (0.44 ms)</text>
+  <rect x="365" y="597" width="100.6" height="18" rx="5" fill="url(#barCyan)"/>
+  <text x="474.6" y="610" class="val" fill="#f8fafc">1.39x</text>
+  <line x1="20" y1="630" x2="940" y2="630" stroke="#334155" stroke-width="1" stroke-dasharray="5 4"/>
+  <rect x="18" y="638" width="924" height="34" rx="6" fill="#0f172a" opacity="0.58"/>
+  <text x="26" y="653" class="lbl">Hermitian eigh warp N=8 (auto-&gt;cuSOLVER)</text>
+  <text x="26" y="667" class="note">1.30 ms vs cuSOLVER (1.25 ms)</text>
+  <rect x="365" y="647" width="64.4" height="18" rx="5" fill="url(#barRose)"/>
+  <text x="438.4" y="660" class="val" fill="#fda4af">0.96x</text>
+  <text x="26" y="724" class="note">Source: reports/bench/v03_speedups.json (auto-generated by scripts/gen_charts.py). Red row shows honest N=8 warp crossover.</text>
 </svg>
