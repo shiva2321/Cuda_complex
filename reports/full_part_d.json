@@ -1,0 +1,4094 @@
+{
+  "meta": {
+    "compiler": "Linux x86_64 / nvrtc 13.5",
+    "cuda_version": "13020",
+    "date": "2026-11-26T18:00:11Z",
+    "driver": "610.60",
+    "flags": [],
+    "git_revision": "uncommitted",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "nvrtc_version": "13.5"
+  },
+  "results": [
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.826940150376861,
+      "mean_err_u": 1.8712428139638423e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.136474609375,
+          4.0531158447265625e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.6865063038610046,
+      "mean_err_u": 0.00011133135816630976,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.2421875,
+          0.56982421875
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.5556812286376953e-05,
+          -5.5849552154541016e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0003085136413574219,
+          0.00019216537475585938
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 2.2475910323088687e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -16280.0,
+          4380.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.8269402319357717,
+      "mean_err_u": 9.13470115967886e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.136474609375,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.2808005003126954,
+      "mean_err_u": 7.044402751719826e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -258.5
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.8269402319357717,
+      "mean_err_u": 8.221231043710974e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.136474609375,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.2808005003126954,
+      "mean_err_u": 7.684803001876172e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -258.5
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.6774818667369158,
+      "mean_err_u": 0.00011152709258948681,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.97607421875,
+          -0.18310546875
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 4.268192744754096e-12,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.76837158203125e-07,
+          -0.58984375
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 5.023046553004252e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.2021484375,
+          -0.1435546875
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.03057137321371e-39,
+          1.1020259538958945e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.1591410678348977e-38,
+          4.6468761055943553e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 1.4724301532494884e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.2295358961010472e+38,
+          -1.2428281760588963e+38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.5378990421325497e+21,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -1.5186519058590742e-25
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -6.410649747285964e-23,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -2448.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 6.347716735669411e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.314453125,
+          0.8984375
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 4.5291724131530495,
+      "mean_err_u": 0.2034479379064675,
+      "n": 100000000,
+      "p999_err_u": 1.9825000000000002,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.6149448156356812,
+          0.010578778572380543
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 5.551350718331884,
+      "mean_err_u": 0.6759875329991594,
+      "n": 100000000,
+      "p999_err_u": 3.2075,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.5144641995429993,
+          -0.0057567753829061985
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          9.06037548078497e-39,
+          4.589365975839386e-39
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          6.205811678845543e-38,
+          1.2061093591514704e-37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.4772845141348263,
+      "mean_err_u": 0.39827213939734735,
+      "n": 100000000,
+      "p999_err_u": 1.4775,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.3553311400321655e+36,
+          2.1268045974847126e+37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.9999935627190837,
+      "mean_err_u": 0.1694652432348262,
+      "n": 100000000,
+      "p999_err_u": 1.9675,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.8414727449417114,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 3.9957982377701557,
+      "mean_err_u": 0.1235534568105511,
+      "n": 100000000,
+      "p999_err_u": 1.9775,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          -0.015642067417502403
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.9999890328055014,
+      "mean_err_u": 0.17013712250433702,
+      "n": 100000000,
+      "p999_err_u": 1.9675,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.12467541545629501,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 2.8824355295936774,
+      "mean_err_u": 0.20738582838316957,
+      "n": 100000000,
+      "p999_err_u": 1.9775,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.8780215978622437
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 3.3251100672454994,
+      "mean_err_u": 0.5308323637072583,
+      "n": 100000000,
+      "p999_err_u": 2.2975,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.6948450207710266,
+          -0.719159722328186
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 3.201893553521832,
+      "mean_err_u": 0.23101413500356785,
+      "n": 200000,
+      "p999_err_u": 1.9918028850811218,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.523217059037428e-09,
+          7.432423476669016e-08
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 4.8427131834263015,
+      "mean_err_u": 0.8225227532312338,
+      "n": 200000,
+      "p999_err_u": 3.4482530237533546,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.5803047443237612,
+          0.023779009226531755
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.234966539196023e-309,
+          -1.296789931530481e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.574292426250975e-307,
+          -8.009185094142324e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.4469275952094534,
+      "mean_err_u": 0.7009173127308381,
+      "n": 200000,
+      "p999_err_u": 1.4468487825754424,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -7.297840100921945e+305,
+          -1.1247732888152272e+307
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.9998963441892694,
+      "mean_err_u": 0.14728119575358328,
+      "n": 200000,
+      "p999_err_u": 1.9905212649135373,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.1701009012860607e+222,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 3.290613671281457,
+      "mean_err_u": 0.12647071639691615,
+      "n": 200000,
+      "p999_err_u": 1.9874744379393157,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          5.796331090029879e-07
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 1.9999224671855282,
+      "mean_err_u": 0.14915275878441492,
+      "n": 200000,
+      "p999_err_u": 1.989810109803914,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.1623012325434001e+222,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 2.2544223097254377,
+      "mean_err_u": 0.2395897652051832,
+      "n": 200000,
+      "p999_err_u": 1.9934756697196014,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.0081790380332534
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asin",
+      "impl": "cplx",
+      "max_err_u": 3.7133398330033813,
+      "mean_err_u": 0.7560623533726942,
+      "n": 200000,
+      "p999_err_u": 2.6870308985241373,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.7572656724345476,
+          0.6531069601162225
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 8.812849987448503e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.470348358154297e-06,
+          0.0110931396484375
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.7691572757793652,
+      "mean_err_u": 9.17379521229366e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.68896484375,
+          0.970703125
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.000617711442626439,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.470348358154297e-06,
+          -1.9252300262451172e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0003085136413574219,
+          0.00019216537475585938
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 2.873254543593601e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -16280.0,
+          4380.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 7.785795215671918e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.470348358154297e-06,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.242146649163336,
+      "mean_err_u": 6.831806570398349e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -258.5
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.1872463768115942,
+      "mean_err_u": 8.239692803171063e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.114013671875,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.242146649163336,
+      "mean_err_u": 7.452879894980017e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -258.5
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.338998509340379,
+      "mean_err_u": 8.017117785851476e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.001953125,
+          -0.02703857421875
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.3691416388920612e-29,
+      "mean_err_u": 6.127112370217181e-34,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          3161095929856.0,
+          -9.298117831235686e-16
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 5.875870717902263e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.8046875,
+          -0.412109375
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.03057137321371e-39,
+          1.1020259538958945e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.1591410678348977e-38,
+          4.6468761055943553e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 1.4493798981136306e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.2295358961010472e+38,
+          -1.2428281760588963e+38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.5378990421325497e+21,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -1.5186519058590742e-25
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -6.410649747285964e-23,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -2448.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 3.1574150869743523e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.314453125,
+          -0.8984375
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 3.94963311500422,
+      "mean_err_u": 0.2161642104317454,
+      "n": 100000000,
+      "p999_err_u": 1.9725000000000001,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.5581930875778198,
+          1.2571432307595387e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 4.406528544613546,
+      "mean_err_u": 0.5989657796406025,
+      "n": 100000000,
+      "p999_err_u": 2.0925000000000002,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.6496724486351013,
+          0.16908107697963715
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          9.06037548078497e-39,
+          4.589365975839386e-39
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          6.205811678845543e-38,
+          1.2061093591514704e-37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.477281908226456,
+      "mean_err_u": 0.40379725501579844,
+      "n": 100000000,
+      "p999_err_u": 1.4775,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          2.1270751141228013e+37,
+          -1.3628624107044465e+36
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 2.429729061977641,
+      "mean_err_u": 0.20974976506912804,
+      "n": 100000000,
+      "p999_err_u": 1.9675,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.085896611213684,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.9993974027345607,
+      "mean_err_u": 0.10409125489377452,
+      "n": 100000000,
+      "p999_err_u": 1.9625000000000001,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -3.1176337456058656e+27
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.999997377399069,
+      "mean_err_u": 0.25558831442348295,
+      "n": 100000000,
+      "p999_err_u": 1.9675,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.41614919900894165,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.9993978791410645,
+      "mean_err_u": 0.20491473512644962,
+      "n": 100000000,
+      "p999_err_u": 1.9725000000000001,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -3.1175859316452266e+27
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 3.9092937146555147,
+      "mean_err_u": 0.6198261172931041,
+      "n": 100000000,
+      "p999_err_u": 2.0325,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.9978592395782471,
+          0.0653841570019722
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.9999176359052313,
+      "mean_err_u": 0.23234853784292978,
+      "n": 200000,
+      "p999_err_u": 1.9914431256244003,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.3266053619618262e+144,
+          -1.1637397869237497e+222
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 3.92945349411198,
+      "mean_err_u": 0.5884384169837962,
+      "n": 200000,
+      "p999_err_u": 2.16785525160622,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.5312487211023715,
+          -0.08058964617234632
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.234966539196023e-309,
+          -1.296789931530481e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.574292426250975e-307,
+          -8.009185094142324e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.4469239413879793,
+      "mean_err_u": 0.7011068470172875,
+      "n": 200000,
+      "p999_err_u": 1.4468465463787628,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.126863612214102e+307,
+          7.189189102692784e+305
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.9999057551805306,
+      "mean_err_u": 0.15513929317153288,
+      "n": 200000,
+      "p999_err_u": 1.9903314086601624,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.1701009012860607e+222,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.9997957438036218,
+      "mean_err_u": 0.1211999124863293,
+      "n": 200000,
+      "p999_err_u": 1.9863996952093999,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          -1.2006316230321578e+222
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.999894233902543,
+      "mean_err_u": 0.1666741329533289,
+      "n": 200000,
+      "p999_err_u": 1.9895717892552454,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.1623012325434001e+222,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 1.9998758507934755,
+      "mean_err_u": 0.23927463557302803,
+      "n": 200000,
+      "p999_err_u": 1.993371111418058,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.1762564755348599e+222
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acos",
+      "impl": "cplx",
+      "max_err_u": 3.2337071674909725,
+      "mean_err_u": 0.6326182349004295,
+      "n": 200000,
+      "p999_err_u": 2.2428661538021806,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.6918320207335661,
+          0.7220584845341191
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.3998600005344586,
+      "mean_err_u": 2.1455548355044444e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.86669921875,
+          0.0027141571044921875
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 3.964280885216737e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.313720703125,
+          -0.1669921875
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.5556812286376953e-05,
+          -5.5849552154541016e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0003085136413574219,
+          0.00019216537475585938
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 2.7207711384792855e-09,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -598.5,
+          8112.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.00015413761138916016,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.15866319938809156,
+      "mean_err_u": 3.966579984702289e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -7.74609375
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -14.6484375,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.15866319938809156,
+      "mean_err_u": 9.519791963285494e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          7.74609375
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.2594595604579457,
+      "mean_err_u": 5.262761145979729e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.98876953125,
+          0.1842041015625
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -52736.0,
+          1904.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 2.7898696961713467e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.212890625,
+          -0.37890625
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.03057137321371e-39,
+          1.1020259538958945e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.1591410678348977e-38,
+          4.6468761055943553e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 7.485735169415562e-44,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          2.2995644327079045e+38,
+          -3.738453738145076e+37
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.5378990421325497e+21,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -1.5186519058590742e-25
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -6.410649747285964e-23,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -2448.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.8828125,
+          -0.357421875
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 3.9965244953401675,
+      "mean_err_u": 0.05939372977369277,
+      "n": 100000000,
+      "p999_err_u": 1.9625000000000001,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.3232121697176816e-14,
+          0.015637313947081566
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 3.987258993467345,
+      "mean_err_u": 0.4669777457287918,
+      "n": 100000000,
+      "p999_err_u": 2.0475,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.25619298219680786,
+          0.00014324006042443216
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          9.06037548078497e-39,
+          4.589365975839386e-39
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          6.205811678845543e-38,
+          1.2061093591514704e-37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 5.986743401722587e-38,
+      "mean_err_u": 4.233499253920887e-39,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          2.3067071938242275e+36,
+          -2.1987779956138707e+37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.9999957084747848,
+      "mean_err_u": 0.006271421598937131,
+      "n": 100000000,
+      "p999_err_u": 1.6775,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.5574151277542114,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 3.998097847877636,
+      "mean_err_u": 0.06296686253477614,
+      "n": 100000000,
+      "p999_err_u": 2.1925,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          -0.031254686415195465
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.9999914169679867,
+      "mean_err_u": 0.006297256278680326,
+      "n": 100000000,
+      "p999_err_u": 1.6775,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.2553430497646332,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.8615667657118757,
+      "mean_err_u": 0.0017615889068489036,
+      "n": 100000000,
+      "p999_err_u": 0.5525,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -1.0006710290908813
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 2.5464803446175552,
+      "mean_err_u": 0.3899412007491807,
+      "n": 100000000,
+      "p999_err_u": 1.6825,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.9999991059303284,
+          -0.00029774787253700197
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 2.66020366387886,
+      "mean_err_u": 0.011169962008796733,
+      "n": 200000,
+      "p999_err_u": 1.5935150785775816,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.023171174886683e-48,
+          7.169934613318501e-07
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 2.75837344971991,
+      "mean_err_u": 0.4631542935508942,
+      "n": 200000,
+      "p999_err_u": 2.1571167053299964,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.052954119379308384,
+          0.17310158161709355
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.234966539196023e-309,
+          -1.296789931530481e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.574292426250975e-307,
+          -8.009185094142324e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.1332208106431284e-307,
+      "mean_err_u": 8.56275809782081e-309,
+      "n": 200000,
+      "p999_err_u": 5.666104053215642e-308,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          8.26912284629976e+305,
+          1.3260188000432094e+307
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.9894717285959191,
+      "mean_err_u": 0.010117145680874738,
+      "n": 200000,
+      "p999_err_u": 1.2845449582492319,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.06291355940619026,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 2.5598859775159686,
+      "mean_err_u": 0.0092414349688023,
+      "n": 200000,
+      "p999_err_u": 1.692079028211281,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          0.37191390267869673
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.985397367310063,
+      "mean_err_u": 0.009978827148629356,
+      "n": 200000,
+      "p999_err_u": 1.2802011858156819,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.12658913818814413,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 1.5427582799208266,
+      "mean_err_u": 0.0003080706700258602,
+      "n": 200000,
+      "p999_err_u": 0.039779035783237604,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.0328404385266312
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atan",
+      "impl": "cplx",
+      "max_err_u": 2.562364599227713,
+      "mean_err_u": 0.45570276199119675,
+      "n": 200000,
+      "p999_err_u": 2.4046147978085934,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.9420413171981389,
+          -0.33549688030083613
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.826940099851333,
+      "mean_err_u": 4.540281038908963e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -5.155801773071289e-05,
+          -0.136474609375
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 7.614851427753792e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.128173828125,
+          0.126953125
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.5556812286376953e-05,
+          -5.5849552154541016e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0003085136413574219,
+          0.00019216537475585938
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 3.264921403515764e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4380.0,
+          -16280.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.2808005003126954,
+      "mean_err_u": 3.202001250781739e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -258.5,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.8269402319357717,
+      "mean_err_u": 5.480820695807315e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -0.136474609375
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.2808005003126954,
+      "mean_err_u": 4.482801751094434e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -258.5,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          9320.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.00010044693589316027,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.1890869140625,
+          0.97705078125
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -52736.0,
+          1904.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 1.2108473913449148e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.8984375,
+          0.314453125
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.03057137321371e-39,
+          1.1020259538958945e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.1591410678348977e-38,
+          4.6468761055943553e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 1.4381457265393585e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.2295358961010472e+38,
+          -1.2428281760588963e+38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.5378990421325497e+21,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -1.5186519058590742e-25
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -6.410649747285964e-23,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -2448.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 5.750186883953044e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.9609375,
+          -0.013916015625
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 4.677537320574162,
+      "mean_err_u": 0.2034600318949238,
+      "n": 100000000,
+      "p999_err_u": 1.9825000000000002,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.00046240328811109066,
+          -0.315213143825531
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 5.522752289485566,
+      "mean_err_u": 0.675943498817388,
+      "n": 100000000,
+      "p999_err_u": 3.2075,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.03510931879281998,
+          -0.5160935521125793
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          9.06037548078497e-39,
+          4.589365975839386e-39
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          6.205811678845543e-38,
+          1.2061093591514704e-37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.477284954442857,
+      "mean_err_u": 0.3982725828967758,
+      "n": 100000000,
+      "p999_err_u": 1.4775,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -2.1267817797739085e+37,
+          -1.3620479451937998e+36
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 3.998466602914146,
+      "mean_err_u": 0.12349366065701438,
+      "n": 100000000,
+      "p999_err_u": 1.9775,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.06256471574306488,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.9999961853100103,
+      "mean_err_u": 0.16946052076429027,
+      "n": 100000000,
+      "p999_err_u": 1.9675,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          0.1246749758720398
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 3.9977987012623393,
+      "mean_err_u": 0.12410963868905148,
+      "n": 100000000,
+      "p999_err_u": 1.9775,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.015634240582585335,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.9993978791410645,
+      "mean_err_u": 0.32213549609577774,
+      "n": 100000000,
+      "p999_err_u": 1.9775,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -3.1175859316452266e+27
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 3.6449470786140874,
+      "mean_err_u": 0.5308355958560292,
+      "n": 100000000,
+      "p999_err_u": 2.2975,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.5974617004394531,
+          0.801898181438446
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 3.5042847029440694,
+      "mean_err_u": 0.2313270925412022,
+      "n": 200000,
+      "p999_err_u": 1.9923714015710676,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.03567818270253244,
+          8.130589123794918e-132
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 4.801462744881853,
+      "mean_err_u": 0.8196388563361788,
+      "n": 200000,
+      "p999_err_u": 3.438067292820833,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.05664765910662228,
+          -0.5836379187667351
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.234966539196023e-309,
+          -1.296789931530481e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.574292426250975e-307,
+          -8.009185094142324e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.446924929350334,
+      "mean_err_u": 0.7009148063675616,
+      "n": 200000,
+      "p999_err_u": 1.4468483958926333,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.1261097859640625e+307,
+          -7.506337455395445e+305
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 3.932288601383606,
+      "mean_err_u": 0.12485608990118184,
+      "n": 200000,
+      "p999_err_u": 1.9888044182766558,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -6.208614115224018e-05,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.9998626065957672,
+      "mean_err_u": 0.14812926713335473,
+      "n": 200000,
+      "p999_err_u": 1.9888447615290508,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          7.654251897093953e+110
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 3.9072717782483672,
+      "mean_err_u": 0.12676090626188524,
+      "n": 200000,
+      "p999_err_u": 1.988618436656451,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.007997993212054818,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 1.9998758507934755,
+      "mean_err_u": 0.29255324636294355,
+      "n": 200000,
+      "p999_err_u": 1.9949587952689067,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.1762564755348599e+222
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "asinh",
+      "impl": "cplx",
+      "max_err_u": 4.104021815777625,
+      "mean_err_u": 0.7582574744993813,
+      "n": 200000,
+      "p999_err_u": 2.4560253445003957,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.6415153926399283,
+          -0.7671101622361919
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 8.812849987448505e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.470348358154297e-06,
+          0.0110931396484375
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.7691572757793652,
+      "mean_err_u": 9.173795212293657e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.68896484375,
+          0.970703125
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.000617711442626439,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.470348358154297e-06,
+          -1.9252300262451172e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0003085136413574219,
+          0.00019216537475585938
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 2.873254543593601e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -16280.0,
+          4380.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 7.785795215671918e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.470348358154297e-06,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.242146649163336,
+      "mean_err_u": 6.831806570398349e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -258.5
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.1872463768115942,
+      "mean_err_u": 8.239692803171062e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.114013671875,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.242146649163336,
+      "mean_err_u": 7.452879894980017e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -258.5
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.338998509340379,
+      "mean_err_u": 8.017117785851476e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.001953125,
+          -0.02703857421875
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.3691416388920612e-29,
+      "mean_err_u": 6.127112370217181e-34,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          3161095929856.0,
+          -9.298117831235686e-16
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 5.875870717902263e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.8046875,
+          -0.412109375
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.03057137321371e-39,
+          1.1020259538958945e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.1591410678348977e-38,
+          4.6468761055943553e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 1.4493798981136306e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.2295358961010472e+38,
+          -1.2428281760588963e+38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.5378990421325497e+21,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -1.5186519058590742e-25
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -6.410649747285964e-23,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -2448.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 3.1574150869743523e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.314453125,
+          -0.8984375
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 3.94963311500422,
+      "mean_err_u": 0.21616421043174502,
+      "n": 100000000,
+      "p999_err_u": 1.9725000000000001,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.5581930875778198,
+          1.2571432307595387e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 4.406528544613546,
+      "mean_err_u": 0.598965779640602,
+      "n": 100000000,
+      "p999_err_u": 2.0925000000000002,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.6496724486351013,
+          0.16908107697963715
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          9.06037548078497e-39,
+          4.589365975839386e-39
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          6.205811678845543e-38,
+          1.2061093591514704e-37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.477281908226456,
+      "mean_err_u": 0.40379725501579844,
+      "n": 100000000,
+      "p999_err_u": 1.4775,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          2.1270751141228013e+37,
+          -1.3628624107044465e+36
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 2.429729061977641,
+      "mean_err_u": 0.209749765069128,
+      "n": 100000000,
+      "p999_err_u": 1.9675,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.085896611213684,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.9993974027345607,
+      "mean_err_u": 0.1040912548937742,
+      "n": 100000000,
+      "p999_err_u": 1.9625000000000001,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -3.1176337456058656e+27
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.999997377399069,
+      "mean_err_u": 0.2555883144234837,
+      "n": 100000000,
+      "p999_err_u": 1.9675,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.41614919900894165,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.9993978791410645,
+      "mean_err_u": 0.20491473512644953,
+      "n": 100000000,
+      "p999_err_u": 1.9725000000000001,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -3.1175859316452266e+27
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 3.9092937146555147,
+      "mean_err_u": 0.619826117293104,
+      "n": 100000000,
+      "p999_err_u": 2.0325,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.9978592395782471,
+          0.0653841570019722
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.9999176359052313,
+      "mean_err_u": 0.23234853784292978,
+      "n": 200000,
+      "p999_err_u": 1.9914431256244003,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.3266053619618262e+144,
+          -1.1637397869237497e+222
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 3.92945349411198,
+      "mean_err_u": 0.5884384169837962,
+      "n": 200000,
+      "p999_err_u": 2.16785525160622,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.5312487211023715,
+          -0.08058964617234632
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.234966539196023e-309,
+          -1.296789931530481e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.574292426250975e-307,
+          -8.009185094142324e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.4469239413879793,
+      "mean_err_u": 0.7011068470172875,
+      "n": 200000,
+      "p999_err_u": 1.4468465463787628,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.126863612214102e+307,
+          7.189189102692784e+305
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.9999057551805306,
+      "mean_err_u": 0.15513929317153288,
+      "n": 200000,
+      "p999_err_u": 1.9903314086601624,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.1701009012860607e+222,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.9997957438036218,
+      "mean_err_u": 0.1211999124863293,
+      "n": 200000,
+      "p999_err_u": 1.9863996952093999,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          -1.2006316230321578e+222
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.999894233902543,
+      "mean_err_u": 0.1666741329533289,
+      "n": 200000,
+      "p999_err_u": 1.9895717892552454,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.1623012325434001e+222,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 1.9998758507934755,
+      "mean_err_u": 0.23927463557302803,
+      "n": 200000,
+      "p999_err_u": 1.993371111418058,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.1762564755348599e+222
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "acosh",
+      "impl": "cplx",
+      "max_err_u": 3.2337071674909725,
+      "mean_err_u": 0.6326182349004295,
+      "n": 200000,
+      "p999_err_u": 2.2428661538021806,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.6918320207335661,
+          0.7220584845341191
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 1.83348244372384,
+      "mean_err_u": 2.766119013395705e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -9.649991989135742e-05,
+          -0.279541015625
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 4.6469184571114e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.20654296875,
+          0.7802734375
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.5556812286376953e-05,
+          -5.5849552154541016e-05
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0003085136413574219,
+          0.00019216537475585938
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 1.554726361862501e-09,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -5048.0,
+          -732.5
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.15866319938809156,
+      "mean_err_u": 3.966579984702289e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -7.74609375,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          12472.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.15866319938809156,
+      "mean_err_u": 4.759895981642747e-06,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -7.74609375,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          9320.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 1.268097437053155,
+      "mean_err_u": 3.863829060150753e-05,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.007465362548828125,
+          1.0068359375
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -52736.0,
+          1904.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.455078125,
+          0.76953125
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.03057137321371e-39,
+          1.1020259538958945e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -3.1591410678348977e-38,
+          4.6468761055943553e-38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 7.485735169415562e-44,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          3.738453738145076e+37,
+          2.2995644327079045e+38
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          4.5378990421325497e+21,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -1.5186519058590742e-25
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -6.410649747285964e-23,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          -2448.0
+        ]
+      ]
+    },
+    {
+      "dtype": "bf16",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0025,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.8828125,
+          -0.357421875
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 3.9933834033104643,
+      "mean_err_u": 0.05940753150317285,
+      "n": 100000000,
+      "p999_err_u": 1.9625000000000001,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.007825284264981747,
+          -2.2079313861178192e-26
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 3.9862204647196076,
+      "mean_err_u": 0.4669710183686757,
+      "n": 100000000,
+      "p999_err_u": 2.0475,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.018403470516204834,
+          -0.2555467486381531
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          9.06037548078497e-39,
+          4.589365975839386e-39
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          6.205811678845543e-38,
+          1.2061093591514704e-37
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 5.986743401722587e-38,
+      "mean_err_u": 4.233610158342027e-39,
+      "n": 100000000,
+      "p999_err_u": 0.0025,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -2.4465651513802427e+37,
+          -1.5608664237899203e+36
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 3.9976405717765253,
+      "mean_err_u": 0.0629601250353441,
+      "n": 100000000,
+      "p999_err_u": 2.1925,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.03125825896859169,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 1.9999990463261383,
+      "mean_err_u": 0.006278367648404612,
+      "n": 100000000,
+      "p999_err_u": 1.6775,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.5574095249176025
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 3.9981888392461378,
+      "mean_err_u": 0.06320101080323065,
+      "n": 100000000,
+      "p999_err_u": 2.1925,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.2450251281261444,
+          -0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 1.9999997615814493,
+      "mean_err_u": 0.004082297037167694,
+      "n": 100000000,
+      "p999_err_u": 1.5625,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.5574082136154175
+        ]
+      ]
+    },
+    {
+      "dtype": "f32",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 2.546479896482261,
+      "mean_err_u": 0.3899541637450541,
+      "n": 100000000,
+      "p999_err_u": 1.6825,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0004561543755698949,
+          0.9999992847442627
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 2.7332387408224443,
+      "mean_err_u": 0.01115633681062691,
+      "n": 200000,
+      "p999_err_u": 1.6167653229142567,
+      "region": "bits_uniform",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          1.3956692507858508e-06,
+          -2.6680099894346916e-64
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 2.8754630439373328,
+      "mean_err_u": 0.4630810331721748,
+      "n": 200000,
+      "p999_err_u": 2.0966115141145396,
+      "region": "unit_box",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.1721077920732359,
+          -0.0040479673551465645
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "subnormal",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -4.234966539196023e-309,
+          -1.296789931530481e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 0.0,
+      "mean_err_u": 0.0,
+      "n": 200000,
+      "p999_err_u": 0.0,
+      "region": "near_underflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.574292426250975e-307,
+          -8.009185094142324e-308
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 1.1332208106431284e-307,
+      "mean_err_u": 8.567857591468705e-309,
+      "n": 200000,
+      "p999_err_u": 5.666104053215642e-308,
+      "region": "near_overflow",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -1.5033130057105313e+307,
+          1.0377734528497753e+306
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 3.3608891089702078,
+      "mean_err_u": 0.009057626871433869,
+      "n": 200000,
+      "p999_err_u": 1.7212766119292537,
+      "region": "real_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.28906005315929734,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 1.9992979253363632,
+      "mean_err_u": 0.009941415961971324,
+      "n": 200000,
+      "p999_err_u": 1.2847231141343276,
+      "region": "imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0,
+          1.5586112901869504
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 2.797428271824952,
+      "mean_err_u": 0.009126279112122939,
+      "n": 200000,
+      "p999_err_u": 1.7019748449511913,
+      "region": "cut_neg_real",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.34298464368102816,
+          0.0
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 1.9983218722201885,
+      "mean_err_u": 0.018381110603832886,
+      "n": 200000,
+      "p999_err_u": 1.3110732754780732,
+      "region": "cut_imag_axis",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          -0.0,
+          1.5602881353454463
+        ]
+      ]
+    },
+    {
+      "dtype": "f64",
+      "func": "atanh",
+      "impl": "cplx",
+      "max_err_u": 2.54647595786612,
+      "mean_err_u": 0.4589308076296329,
+      "n": 200000,
+      "p999_err_u": 2.411685793812275,
+      "region": "near_unit_circle",
+      "special_mismatches": 0,
+      "worst_input": [
+        [
+          0.0024634728110720866,
+          0.9999969656462521
+        ]
+      ]
+    }
+  ]
+}

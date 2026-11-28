@@ -1,0 +1,46 @@
+name: Compile and Host Verification
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  multiarch-cuda-compile:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and compile across sm_75..sm_120 (if CUDA present)
+        run: |
+          if command -v nvcc >/dev/null 2>&1; then
+            cmake -B build-multiarch -G Ninja \
+              -DCMAKE_BUILD_TYPE=Release \
+              -DCMAKE_CXX_STANDARD=20 \
+              -DCMAKE_CUDA_STANDARD=20 \
+              -DCMAKE_CUDA_ARCHITECTURES="75;80;86;89;90;100;120" \
+              -DCPLX_ARCHS="75;80;86;89;90;100;120"
+            cmake --build build-multiarch -j
+          else
+            echo "nvcc not installed on runner; skipping CUDA compile"
+          fi
+
+  host-cxx20:
+    strategy:
+      matrix:
+        compiler: [g++, clang++]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run pure host C++20 suite
+        run: |
+          ${{ matrix.compiler }} -std=c++20 -O2 -Wall -Wextra -Werror \
+            -Iinclude -Itests/third_party/doctest \
+            tests/unit/test_host.cpp -o test_host
+          ./test_host
+      - name: Verify -ffast-math compile-time error guard
+        run: |
+          if ${{ matrix.compiler }} -std=c++20 -ffast-math -Iinclude \
+            -c tests/unit/host_fastmath/fail_fastmath.cpp -o fm.o 2>fm.err; then
+            echo "ERROR: -ffast-math was not rejected"
+            exit 1
+          fi
+          grep -q "is not supported" fm.err

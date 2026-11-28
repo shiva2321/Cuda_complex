@@ -1,0 +1,125 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "cuda13.5-win",
+      "displayName": "Windows CUDA 13.5 + MSVC 2022",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/cuda13.5-win",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CUDA_STANDARD": "20",
+        "CMAKE_CUDA_ARCHITECTURES": "86",
+        "CPLX_ARCHS": "86"
+      }
+    },
+    {
+      "name": "cuda13.5-wsl-gcc",
+      "displayName": "WSL2 Ubuntu 24.04 CUDA 13.5 + GCC",
+      "generator": "Ninja",
+      "binaryDir": "$env{HOME}/.cache/cplx-build/cuda13.5-wsl-gcc",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_CUDA_COMPILER": "/usr/local/cuda-13.5/bin/nvcc",
+        "CMAKE_CUDA_HOST_COMPILER": "g++",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CUDA_STANDARD": "20",
+        "CMAKE_CUDA_ARCHITECTURES": "86",
+        "CPLX_ARCHS": "86"
+      }
+    },
+    {
+      "name": "cuda13.5-wsl-clang",
+      "displayName": "WSL2 Ubuntu 24.04 CUDA 13.5 + Clang",
+      "generator": "Ninja",
+      "binaryDir": "$env{HOME}/.cache/cplx-build/cuda13.5-wsl-clang",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_CUDA_COMPILER": "/usr/local/cuda-13.5/bin/nvcc",
+        "CMAKE_CUDA_HOST_COMPILER": "clang++",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CUDA_STANDARD": "20",
+        "CMAKE_CUDA_ARCHITECTURES": "86",
+        "CPLX_ARCHS": "86"
+      }
+    },
+    {
+      "name": "cuda13.5-wsl-multiarch",
+      "displayName": "WSL2 CUDA 13.5 Multi-Arch Compile (sm_75..sm_120)",
+      "generator": "Ninja",
+      "binaryDir": "$env{HOME}/.cache/cplx-build/cuda13.5-wsl-multiarch",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_COMPILER": "g++",
+        "CMAKE_CUDA_COMPILER": "/usr/local/cuda-13.5/bin/nvcc",
+        "CMAKE_CUDA_HOST_COMPILER": "g++",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CUDA_STANDARD": "20",
+        "CMAKE_CUDA_ARCHITECTURES": "75;80;86;89;90;100;120",
+        "CPLX_ARCHS": "75;80;86;89;90;100;120"
+      }
+    },
+    {
+      "name": "cuda-portable-win",
+      "displayName": "Windows Portable Multi-Arch Fatbin + PTX (sm_75..sm_120)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/cuda-portable-win",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CUDA_STANDARD": "20",
+        "CPLX_ARCHS": "portable"
+      }
+    },
+    {
+      "name": "cuda-portable-linux",
+      "displayName": "Linux Portable Multi-Arch Fatbin + PTX (sm_75..sm_120)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/cuda-portable-linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_CXX_STANDARD": "20",
+        "CMAKE_CUDA_STANDARD": "20",
+        "CPLX_ARCHS": "portable"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "cuda13.5-win",
+      "configurePreset": "cuda13.5-win"
+    },
+    {
+      "name": "cuda13.5-wsl-gcc",
+      "configurePreset": "cuda13.5-wsl-gcc"
+    },
+    {
+      "name": "cuda13.5-wsl-clang",
+      "configurePreset": "cuda13.5-wsl-clang"
+    },
+    {
+      "name": "cuda13.5-wsl-multiarch",
+      "configurePreset": "cuda13.5-wsl-multiarch"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "cuda13.5-win",
+      "configurePreset": "cuda13.5-win",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "cuda13.5-wsl-gcc",
+      "configurePreset": "cuda13.5-wsl-gcc",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "cuda13.5-wsl-clang",
+      "configurePreset": "cuda13.5-wsl-clang",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}

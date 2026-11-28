@@ -1,0 +1,1173 @@
+#include "common.cuh"
+#include <cplx/c_api.h>
+#include <cplx/complex.hpp>
+#include <cmath>
+#include <algorithm>
+
+namespace {
+
+inline int grid_for(int64_t n, int threads = 256) noexcept {
+    return static_cast<int>((n + threads - 1) / threads);
+}
+
+template <typename Fn>
+int32_t dispatch_cplx(int32_t dtype, Fn&& fn) noexcept {
+    switch (dtype) {
+        case CPLX_DTYPE_CHALF:   return fn(cplx::chalf{});
+        case CPLX_DTYPE_CBF16:   return fn(cplx::cbf16{});
+        case CPLX_DTYPE_CFLOAT:  return fn(cplx::cfloat{});
+        case CPLX_DTYPE_CDOUBLE: return fn(cplx::cdouble{});
+        default: return cplx::internal::fail("expected complex dtype (chalf/cbf16/cfloat/cdouble)");
+    }
+}
+
+__device__ __forceinline__ float warp_sum(float v) {
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        v += __shfl_down_sync(0xffffffffu, v, offset);
+    }
+    return v;
+}
+
+template <int kNumWarps = 8>
+__device__ __forceinline__ float block_sum(float v, float* smem) {
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    v = warp_sum(v);
+    if (lane == 0) smem[warp] = v;
+    __syncthreads();
+    float tot = 0.0f;
+    if (warp == 0) {
+        tot = (lane < kNumWarps) ? smem[lane] : 0.0f;
+        for (int offset = kNumWarps >> 1; offset > 0; offset >>= 1) {
+            tot += __shfl_down_sync(0xffffffffu, tot, offset);
+        }
+        if (lane == 0) smem[0] = tot;
+    }
+    __syncthreads();
+    return smem[0];
+}
+
+template <typename Z>
+__global__ void copy_f32_pairs_kernel(const float* __restrict__ src, Z* __restrict__ dst, int64_t n) {
+    const int64_t i = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (i < n) {
+        cplx::internal::cplx_io<Z>::store(dst + i, cplx::cfloat(src[i * 2], src[i * 2 + 1]));
+    }
+}
+
+// =========================================================================
+// 1. MRI / Radio Astronomy 2D Kaiser-Bessel NUFFT (Interp & Spread)
+// =========================================================================
+
+__device__ __forceinline__ float bessel_i0f(float x) {
+    const float ax = fabsf(x);
+    if (ax < 3.75f) {
+        float y = x / 3.75f;
+        y *= y;
+        return 1.0f + y * (3.5156229f + y * (3.0899424f + y * (1.2067492f
+               + y * (0.2659732f + y * (0.0360768f + y * 0.0045813f)))));
+    }
+    const float y = 3.75f / ax;
+    return (expf(ax) / sqrtf(ax)) * (0.39894228f + y * (0.01328592f + y * (0.00225319f
+           + y * (-0.00157565f + y * (0.00916281f + y * (-0.02057706f
+           + y * (0.02635537f + y * (-0.01647633f + y * 0.00392377f))))))));
+}
+
+__device__ __forceinline__ int wrap_coord(int v, int size) {
+    int r = v % size;
+    return (r < 0) ? (r + size) : r;
+}
+
+template <typename Z>
+__global__ void nufft2d_interp_kernel(const Z* __restrict__ grid,
+                                      const float* __restrict__ traj_yx,
+                                      Z* __restrict__ out_vals,
+                                      int64_t B,
+                                      int Hg,
+                                      int Wg,
+                                      int64_t M,
+                                      int J,
+                                      float beta,
+                                      float inv_i0_beta) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= B * M) return;
+    const int64_t b = idx / M;
+    const int64_t m = idx % M;
+
+    const float py = traj_yx[m * 2 + 0];
+    const float px = traj_yx[m * 2 + 1];
+    const float half_j = 0.5f * static_cast<float>(J);
+    const int cy0 = static_cast<int>(ceilf(py - half_j));
+    const int cx0 = static_cast<int>(ceilf(px - half_j));
+    const float inv_hj = 1.0f / half_j;
+
+    float wy[8], wx[8];
+    int iy_wrap[8], ix_wrap[8];
+    for (int k = 0; k < J; ++k) {
+        const float dy = static_cast<float>(cy0 + k) - py;
+        const float ay = 1.0f - (dy * inv_hj) * (dy * inv_hj);
+        wy[k] = (ay >= 0.0f) ? (bessel_i0f(beta * sqrtf(ay)) * inv_i0_beta) : 0.0f;
+        iy_wrap[k] = wrap_coord(cy0 + k, Hg);
+
+        const float dx = static_cast<float>(cx0 + k) - px;
+        const float ax = 1.0f - (dx * inv_hj) * (dx * inv_hj);
+        wx[k] = (ax >= 0.0f) ? (bessel_i0f(beta * sqrtf(ax)) * inv_i0_beta) : 0.0f;
+        ix_wrap[k] = wrap_coord(cx0 + k, Wg);
+    }
+
+    const Z* g_b = grid + b * (static_cast<int64_t>(Hg) * Wg);
+    float acc_r = 0.0f, acc_i = 0.0f;
+    for (int ky = 0; ky < J; ++ky) {
+        const Z* row = g_b + iy_wrap[ky] * Wg;
+        const float w_y = wy[ky];
+        float row_r = 0.0f, row_i = 0.0f;
+        for (int kx = 0; kx < J; ++kx) {
+            const auto gv = cplx::internal::cplx_io<Z>::load(row + ix_wrap[kx]);
+            row_r += static_cast<float>(gv.re) * wx[kx];
+            row_i += static_cast<float>(gv.im) * wx[kx];
+        }
+        acc_r += row_r * w_y;
+        acc_i += row_i * w_y;
+    }
+    cplx::internal::cplx_io<Z>::store(out_vals + idx, cplx::cfloat(acc_r, acc_i));
+}
+
+template <typename Z>
+__global__ void nufft2d_spread_kernel(const Z* __restrict__ vals,
+                                      const float* __restrict__ traj_yx,
+                                      float* __restrict__ grid_f32,
+                                      int64_t B,
+                                      int Hg,
+                                      int Wg,
+                                      int64_t M,
+                                      int J,
+                                      float beta,
+                                      float inv_i0_beta) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= B * M) return;
+    const int64_t b = idx / M;
+    const int64_t m = idx % M;
+
+    const auto vv = cplx::internal::cplx_io<Z>::load(vals + idx);
+    const float vr = static_cast<float>(vv.re), vi = static_cast<float>(vv.im);
+    const float py = traj_yx[m * 2 + 0];
+    const float px = traj_yx[m * 2 + 1];
+    const float half_j = 0.5f * static_cast<float>(J);
+    const int cy0 = static_cast<int>(ceilf(py - half_j));
+    const int cx0 = static_cast<int>(ceilf(px - half_j));
+    const float inv_hj = 1.0f / half_j;
+
+    float wy[8], wx[8];
+    int iy_wrap[8], ix_wrap[8];
+    for (int k = 0; k < J; ++k) {
+        const float dy = static_cast<float>(cy0 + k) - py;
+        const float ay = 1.0f - (dy * inv_hj) * (dy * inv_hj);
+        wy[k] = (ay >= 0.0f) ? (bessel_i0f(beta * sqrtf(ay)) * inv_i0_beta) : 0.0f;
+        iy_wrap[k] = wrap_coord(cy0 + k, Hg);
+
+        const float dx = static_cast<float>(cx0 + k) - px;
+        const float ax = 1.0f - (dx * inv_hj) * (dx * inv_hj);
+        wx[k] = (ax >= 0.0f) ? (bessel_i0f(beta * sqrtf(ax)) * inv_i0_beta) : 0.0f;
+        ix_wrap[k] = wrap_coord(cx0 + k, Wg);
+    }
+
+    float* g_b = grid_f32 + b * (static_cast<int64_t>(Hg) * Wg * 2);
+    for (int ky = 0; ky < J; ++ky) {
+        float* row = g_b + iy_wrap[ky] * Wg * 2;
+        const float vr_y = vr * wy[ky];
+        const float vi_y = vi * wy[ky];
+        for (int kx = 0; kx < J; ++kx) {
+            const float w = wx[kx];
+            atomicAdd(row + ix_wrap[kx] * 2 + 0, vr_y * w);
+            atomicAdd(row + ix_wrap[kx] * 2 + 1, vi_y * w);
+        }
+    }
+}
+
+// =========================================================================
+// 2. Radar / Sonar 2D Time-Domain SAR Backprojection (tiled shared memory)
+// =========================================================================
+
+template <typename Z, int kTile = 256>
+__global__ void sar_bp_2d_kernel(const float* __restrict__ pixels,
+                                 const float* __restrict__ ant_pos,
+                                 const Z* __restrict__ range_profiles,
+                                 Z* __restrict__ out_img,
+                                 int64_t Npix,
+                                 int64_t Npulses,
+                                 int Nr,
+                                 float r0,
+                                 float inv_dr,
+                                 float k_two_way,
+                                 int fast_phase) {
+    __shared__ float s_ax[kTile];
+    __shared__ float s_ay[kTile];
+    __shared__ float s_az[kTile];
+
+    const int64_t pidx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const bool active = (pidx < Npix);
+    const float px = active ? pixels[pidx * 3 + 0] : 0.0f;
+    const float py = active ? pixels[pidx * 3 + 1] : 0.0f;
+    const float pz = active ? pixels[pidx * 3 + 2] : 0.0f;
+
+    float acc_r = 0.0f, acc_i = 0.0f;
+    for (int64_t base = 0; base < Npulses; base += kTile) {
+        const int64_t p_load = base + threadIdx.x;
+        if (p_load < Npulses) {
+            s_ax[threadIdx.x] = ant_pos[p_load * 3 + 0];
+            s_ay[threadIdx.x] = ant_pos[p_load * 3 + 1];
+            s_az[threadIdx.x] = ant_pos[p_load * 3 + 2];
+        }
+        __syncthreads();
+
+        if (active) {
+            const int lim = static_cast<int>(min(static_cast<int64_t>(kTile), Npulses - base));
+            for (int t = 0; t < lim; ++t) {
+                const float dx = px - s_ax[t];
+                const float dy = py - s_ay[t];
+                const float dz = pz - s_az[t];
+                const float r = sqrtf(dx * dx + dy * dy + dz * dz);
+                const float bin_f = (r - r0) * inv_dr;
+                const int b0 = static_cast<int>(floorf(bin_f));
+                if (b0 >= 0 && b0 < Nr - 1) {
+                    const float frac = bin_f - static_cast<float>(b0);
+                    const Z* prof = range_profiles + (base + t) * Nr;
+                    const auto v0 = cplx::internal::cplx_io<Z>::load(prof + b0);
+                    const auto v1 = cplx::internal::cplx_io<Z>::load(prof + b0 + 1);
+                    const float sr = static_cast<float>(v0.re) + frac * (static_cast<float>(v1.re) - static_cast<float>(v0.re));
+                    const float si = static_cast<float>(v0.im) + frac * (static_cast<float>(v1.im) - static_cast<float>(v0.im));
+                    float sp, cp;
+                    if (fast_phase) {
+                        __sincosf(k_two_way * r, &sp, &cp);
+                    } else {
+                        sincosf(k_two_way * r, &sp, &cp);
+                    }
+                    acc_r += sr * cp - si * sp;
+                    acc_i += sr * sp + si * cp;
+                }
+            }
+        }
+        __syncthreads();
+    }
+
+    if (active) {
+        cplx::internal::cplx_io<Z>::store(out_img + pidx, cplx::cfloat(acc_r, acc_i));
+    }
+}
+
+// =========================================================================
+// 3. Wireless MIMO / MVDR Batched Hermitian Gram Cholesky Solve (1 warp/sys, K <= 16)
+// =========================================================================
+
+template <typename Z, int kWarpsPerBlock = 4>
+__global__ void hermitian_gram_solve_warp_kernel(const Z* __restrict__ H,     /* [B, R, K] */
+                                                 const Z* __restrict__ y,     /* [B, R, M] */
+                                                 Z* __restrict__ out_x,       /* [B, K, M] */
+                                                 int64_t B,
+                                                 int R,
+                                                 int K,
+                                                 int M,
+                                                 float alpha) {
+    const int warp_id = threadIdx.y;
+    const int lane = threadIdx.x;
+    const int64_t b = static_cast<int64_t>(blockIdx.x) * kWarpsPerBlock + warp_id;
+    if (b >= B) return;
+
+    __shared__ float s_gr[kWarpsPerBlock][16][17];
+    __shared__ float s_gi[kWarpsPerBlock][16][17];
+
+    const Z* Hb = H + b * (static_cast<int64_t>(R) * K);
+    const Z* yb = y + b * (static_cast<int64_t>(R) * M);
+    Z* xb = out_x + b * (static_cast<int64_t>(K) * M);
+
+    // Compute G = H^H H + alpha I across 32 threads
+    const int KK = K * K;
+    for (int idx = lane; idx < KK; idx += 32) {
+        const int i = idx / K;
+        const int j = idx - i * K;
+        float ar = (i == j) ? alpha : 0.0f;
+        float ai = 0.0f;
+        if (i >= j) {
+            for (int r = 0; r < R; ++r) {
+                const auto hi = cplx::internal::cplx_io<Z>::load(Hb + r * K + i);
+                const auto hj = cplx::internal::cplx_io<Z>::load(Hb + r * K + j);
+                // conj(hi) * hj
+                ar += static_cast<float>(hi.re) * static_cast<float>(hj.re) +
+                      static_cast<float>(hi.im) * static_cast<float>(hj.im);
+                ai += static_cast<float>(hi.re) * static_cast<float>(hj.im) -
+                      static_cast<float>(hi.im) * static_cast<float>(hj.re);
+            }
+            s_gr[warp_id][i][j] = ar;
+            s_gi[warp_id][i][j] = ai;
+        }
+    }
+    __syncwarp();
+
+    // Hermitian Cholesky L L^H = G on lower triangle of s_g
+    for (int k = 0; k < K; ++k) {
+        if (lane == 0) {
+            s_gr[warp_id][k][k] = sqrtf(fmaxf(s_gr[warp_id][k][k], 1e-24f));
+            s_gi[warp_id][k][k] = 0.0f;
+        }
+        __syncwarp();
+        const float diag = s_gr[warp_id][k][k];
+        const float inv_diag = 1.0f / diag;
+        for (int i = k + 1 + lane; i < K; i += 32) {
+            s_gr[warp_id][i][k] *= inv_diag;
+            s_gi[warp_id][i][k] *= inv_diag;
+        }
+        __syncwarp();
+        for (int idx = lane; idx < KK; idx += 32) {
+            const int i = idx / K;
+            const int j = idx - i * K;
+            if (i > k && j > k && j <= i) {
+                const float lir = s_gr[warp_id][i][k], lii = s_gi[warp_id][i][k];
+                const float ljr = s_gr[warp_id][j][k], lji = s_gi[warp_id][j][k];
+                // -= L[i, k] * conj(L[j, k])
+                s_gr[warp_id][i][j] -= (lir * ljr + lii * lji);
+                s_gi[warp_id][i][j] -= (lii * ljr - lir * lji);
+            }
+        }
+        __syncwarp();
+    }
+
+    // Solve RHS in column chunks of up to 16 columns
+    __shared__ float s_xr[kWarpsPerBlock][16][17];
+    __shared__ float s_xi[kWarpsPerBlock][16][17];
+
+    for (int m0 = 0; m0 < M; m0 += 16) {
+        const int mc = min(16, M - m0);
+        for (int idx = lane; idx < K * mc; idx += 32) {
+            const int i = idx / mc;
+            const int m = idx - i * mc;
+            float br = 0.0f, bi = 0.0f;
+            for (int r = 0; r < R; ++r) {
+                const auto hi = cplx::internal::cplx_io<Z>::load(Hb + r * K + i);
+                const auto ym = cplx::internal::cplx_io<Z>::load(yb + r * M + m0 + m);
+                br += static_cast<float>(hi.re) * static_cast<float>(ym.re) +
+                      static_cast<float>(hi.im) * static_cast<float>(ym.im);
+                bi += static_cast<float>(hi.re) * static_cast<float>(ym.im) -
+                      static_cast<float>(hi.im) * static_cast<float>(ym.re);
+            }
+            s_xr[warp_id][i][m] = br;
+            s_xi[warp_id][i][m] = bi;
+        }
+        __syncwarp();
+
+        // Forward solve L z = rhs
+        for (int i = 0; i < K; ++i) {
+            for (int m = lane; m < mc; m += 32) {
+                float zr = s_xr[warp_id][i][m];
+                float zi = s_xi[warp_id][i][m];
+                for (int k = 0; k < i; ++k) {
+                    const float lr = s_gr[warp_id][i][k], li = s_gi[warp_id][i][k];
+                    const float xr = s_xr[warp_id][k][m], xi = s_xi[warp_id][k][m];
+                    zr -= (lr * xr - li * xi);
+                    zi -= (lr * xi + li * xr);
+                }
+                const float invd = 1.0f / s_gr[warp_id][i][i];
+                s_xr[warp_id][i][m] = zr * invd;
+                s_xi[warp_id][i][m] = zi * invd;
+            }
+            __syncwarp();
+        }
+
+        // Backward solve L^H x = z
+        for (int i = K - 1; i >= 0; --i) {
+            for (int m = lane; m < mc; m += 32) {
+                float xr = s_xr[warp_id][i][m];
+                float xi = s_xi[warp_id][i][m];
+                for (int k = i + 1; k < K; ++k) {
+                    // conj(L[k, i]) * x[k]
+                    const float lr = s_gr[warp_id][k][i], li = s_gi[warp_id][k][i];
+                    const float xkr = s_xr[warp_id][k][m], xki = s_xi[warp_id][k][m];
+                    xr -= (lr * xkr + li * xki);
+                    xi -= (lr * xki - li * xkr);
+                }
+                const float invd = 1.0f / s_gr[warp_id][i][i];
+                const float fxr = xr * invd;
+                const float fxi = xi * invd;
+                s_xr[warp_id][i][m] = fxr;
+                s_xi[warp_id][i][m] = fxi;
+                cplx::internal::cplx_io<Z>::store(xb + i * M + m0 + m, cplx::cfloat(fxr, fxi));
+            }
+            __syncwarp();
+        }
+    }
+}
+
+// =========================================================================
+// 4. RF Digital Predistortion Memory Polynomial
+// =========================================================================
+
+template <typename Z>
+__global__ void rf_memory_poly_fwd_kernel(const Z* __restrict__ x,
+                                          const Z* __restrict__ coef,
+                                          Z* __restrict__ out_y,
+                                          int64_t B,
+                                          int64_t T,
+                                          int M_taps,
+                                          int P_orders) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= B * T) return;
+    const int64_t b = idx / T;
+    const int64_t t = idx - b * T;
+    const Z* xb = x + b * T;
+
+    float yr = 0.0f, yi = 0.0f;
+    const int m_lim = (t + 1 < M_taps) ? static_cast<int>(t + 1) : M_taps;
+    for (int m = 0; m < m_lim; ++m) {
+        const auto xv = cplx::internal::cplx_io<Z>::load(xb + t - m);
+        const float xr = static_cast<float>(xv.re), xi = static_cast<float>(xv.im);
+        const float r2 = xr * xr + xi * xi;
+        float poly_r = 0.0f, poly_i = 0.0f;
+        float pow_r2 = 1.0f;
+        for (int p = 0; p < P_orders; ++p) {
+            const auto cv = cplx::internal::cplx_io<Z>::load(coef + m * P_orders + p);
+            poly_r += static_cast<float>(cv.re) * pow_r2;
+            poly_i += static_cast<float>(cv.im) * pow_r2;
+            pow_r2 *= r2;
+        }
+        yr += xr * poly_r - xi * poly_i;
+        yi += xr * poly_i + xi * poly_r;
+    }
+    cplx::internal::cplx_io<Z>::store(out_y + idx, cplx::cfloat(yr, yi));
+}
+
+template <typename Z>
+__global__ void rf_memory_poly_bwd_dx_kernel(const Z* __restrict__ grad_out,
+                                             const Z* __restrict__ x,
+                                             const Z* __restrict__ coef,
+                                             Z* __restrict__ grad_x,
+                                             int64_t B,
+                                             int64_t T,
+                                             int M_taps,
+                                             int P_orders) {
+    // At index (b, s), x[b, s] contributes to y[b, t] for t = s + m (m = 0..M_taps-1 if t < T)
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= B * T) return;
+    const int64_t b = idx / T;
+    const int64_t s = idx - b * T;
+
+    const auto xs = cplx::internal::cplx_io<Z>::load(x + idx);
+    const float xr = static_cast<float>(xs.re), xi = static_cast<float>(xs.im);
+    const float r2 = xr * xr + xi * xi;
+
+    const Z* gb = grad_out + b * T;
+    float gxr = 0.0f, gxi = 0.0f;
+    const int m_lim = (T - s < M_taps) ? static_cast<int>(T - s) : M_taps;
+    for (int m = 0; m < m_lim; ++m) {
+        const auto gv = cplx::internal::cplx_io<Z>::load(gb + s + m);
+        const float gr = static_cast<float>(gv.re), gi = static_cast<float>(gv.im);
+        // Phi_p = x * |x|^{2p}: Phi = sum c_p x (|x|^2)^p = A(r2) * x
+        // Let A = sum c_p r2^p, B = sum p c_p r2^{p-1}
+        // d(Re(g^H y)) / dx* -> term1: gr+i*gi times conj(A) + ...
+        float Ar = 0.0f, Ai = 0.0f, Br = 0.0f, Bi = 0.0f;
+        float pow_r2 = 1.0f;
+        float pow_prev = 0.0f;
+        for (int p = 0; p < P_orders; ++p) {
+            const auto cv = cplx::internal::cplx_io<Z>::load(coef + m * P_orders + p);
+            const float cr = static_cast<float>(cv.re), ci = static_cast<float>(cv.im);
+            Ar += cr * pow_r2;
+            Ai += ci * pow_r2;
+            if (p > 0) {
+                const float pf = static_cast<float>(p) * pow_prev;
+                Br += cr * pf;
+                Bi += ci * pf;
+            }
+            pow_prev = pow_r2;
+            pow_r2 *= r2;
+        }
+        // term1 = g * conj(A)
+        gxr += gr * Ar + gi * Ai;
+        gxi += gi * Ar - gr * Ai;
+        // term2 = 2 * Re(conj(g) * (B * x))? Check Wirtinger derivative wrt (xr, xi):
+        // y_m = A * x -> d(|x|^2)/dx_r = 2 xr => dA/dx_r * x = 2 * B * xr * x
+        // dot_gx = Re(conj(g) * B * x) = gr * (Br*xr - Bi*xi) + gi * (Br*xi + Bi*xr)
+        const float bxr = Br * xr - Bi * xi;
+        const float bxi = Br * xi + Bi * xr;
+        const float dot_g_bx = gr * bxr + gi * bxi;
+        gxr += 2.0f * dot_g_bx * xr;
+        gxi += 2.0f * dot_g_bx * xi;
+    }
+    cplx::internal::cplx_io<Z>::store(grad_x + idx, cplx::cfloat(gxr, gxi));
+}
+
+template <typename Z>
+__global__ void rf_memory_poly_bwd_dcoef_kernel(const Z* __restrict__ grad_out,
+                                                const Z* __restrict__ x,
+                                                float* __restrict__ grad_coef_f32,
+                                                int64_t B,
+                                                int64_t T,
+                                                int M_taps,
+                                                int P_orders) {
+    const int mp = blockIdx.y;
+    const int m = mp / P_orders;
+    const int p = mp - m * P_orders;
+    const int64_t total = B * T;
+    const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+    float s_re = 0.0f, s_im = 0.0f;
+
+    for (int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x; idx < total; idx += stride) {
+        const int64_t t = idx % T;
+        if (t < m) continue;
+        const auto xv = cplx::internal::cplx_io<Z>::load(x + idx - m);
+        const auto gv = cplx::internal::cplx_io<Z>::load(grad_out + idx);
+        const float xr = static_cast<float>(xv.re), xi = static_cast<float>(xv.im);
+        const float r2 = xr * xr + xi * xi;
+        float pr = 1.0f;
+        for (int k = 0; k < p; ++k) pr *= r2;
+        const float br = xr * pr, bi = xi * pr;
+        // g * conj(basis)
+        s_re += static_cast<float>(gv.re) * br + static_cast<float>(gv.im) * bi;
+        s_im += static_cast<float>(gv.im) * br - static_cast<float>(gv.re) * bi;
+    }
+
+    __shared__ float smem[8];
+    const float tr = block_sum<8>(s_re, smem);
+    const float ti = block_sum<8>(s_im, smem);
+    if (threadIdx.x == 0) {
+        atomicAdd(grad_coef_f32 + mp * 2 + 0, tr);
+        atomicAdd(grad_coef_f32 + mp * 2 + 1, ti);
+    }
+}
+
+// =========================================================================
+// 5. Quantum Statevector Gate Kernels (1Q, 2Q, Zero-Copy Pauli Exp)
+// =========================================================================
+
+template <typename Z>
+__global__ void quantum_gate_1q_kernel(const Z* __restrict__ sv_in,
+                                       Z* __restrict__ sv_out,
+                                       const Z* __restrict__ u2x2,
+                                       int64_t B,
+                                       int64_t dim_n,
+                                       int target_q) {
+    const int64_t half_dim = dim_n >> 1;
+    const int64_t total_pairs = B * half_dim;
+    const int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (tid >= total_pairs) return;
+
+    const int64_t b = tid / half_dim;
+    const int64_t pidx = tid - b * half_dim;
+    const int64_t mask = 1LL << target_q;
+    const int64_t low = mask - 1;
+    const int64_t i0 = ((pidx & ~low) << 1) | (pidx & low);
+    const int64_t i1 = i0 | mask;
+
+    const auto u00 = cplx::internal::cplx_io<Z>::load(u2x2 + 0);
+    const auto u01 = cplx::internal::cplx_io<Z>::load(u2x2 + 1);
+    const auto u10 = cplx::internal::cplx_io<Z>::load(u2x2 + 2);
+    const auto u11 = cplx::internal::cplx_io<Z>::load(u2x2 + 3);
+
+    const Z* in_b = sv_in + b * dim_n;
+    Z* out_b = sv_out + b * dim_n;
+    const auto p0 = cplx::internal::cplx_io<Z>::load(in_b + i0);
+    const auto p1 = cplx::internal::cplx_io<Z>::load(in_b + i1);
+
+    const auto out0 = u00 * p0 + u01 * p1;
+    const auto out1 = u10 * p0 + u11 * p1;
+    cplx::internal::cplx_io<Z>::store(out_b + i0, out0);
+    cplx::internal::cplx_io<Z>::store(out_b + i1, out1);
+}
+
+template <typename Z>
+__global__ void quantum_gate_2q_kernel(const Z* __restrict__ sv_in,
+                                       Z* __restrict__ sv_out,
+                                       const Z* __restrict__ u4x4,
+                                       int64_t B,
+                                       int64_t dim_n,
+                                       int q0,
+                                       int q1) {
+    const int64_t quarter_dim = dim_n >> 2;
+    const int64_t total_q = B * quarter_dim;
+    const int64_t tid = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (tid >= total_q) return;
+
+    const int64_t b = tid / quarter_dim;
+    const int64_t qidx = tid - b * quarter_dim;
+    const int lo = (q0 < q1) ? q0 : q1;
+    const int hi = (q0 > q1) ? q0 : q1;
+    const int64_t lo_low = (1LL << lo) - 1;
+    const int64_t hi_low = (1LL << hi) - 1;
+    const int64_t tmp = ((qidx & ~lo_low) << 1) | (qidx & lo_low);
+    const int64_t base = ((tmp & ~hi_low) << 1) | (tmp & hi_low);
+
+    const int64_t m0 = 1LL << q0;
+    const int64_t m1 = 1LL << q1;
+    const int64_t idx4[4] = { base, base | m1, base | m0, base | m0 | m1 };
+
+    const Z* in_b = sv_in + b * dim_n;
+    Z* out_b = sv_out + b * dim_n;
+    using C = typename cplx::internal::cplx_io<Z>::compute_t;
+    C psi[4];
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) psi[k] = cplx::internal::cplx_io<Z>::load(in_b + idx4[k]);
+
+    #pragma unroll
+    for (int r = 0; r < 4; ++r) {
+        C acc{};
+        #pragma unroll
+        for (int c = 0; c < 4; ++c) {
+            const C u = cplx::internal::cplx_io<Z>::load(u4x4 + r * 4 + c);
+            acc = acc + u * psi[c];
+        }
+        cplx::internal::cplx_io<Z>::store(out_b + idx4[r], acc);
+    }
+}
+
+template <typename Z, int kThreads = 256>
+__global__ void quantum_pauli_exp_kernel(const Z* __restrict__ sv,
+                                         float* __restrict__ partial_exp,
+                                         int64_t B,
+                                         int64_t dim_n,
+                                         uint64_t z_mask,
+                                         uint64_t x_mask,
+                                         int y_mod4,
+                                         int blocks_per_b) {
+    const int64_t b = blockIdx.y;
+    const int bx = blockIdx.x;
+    const Z* sv_b = sv + b * dim_n;
+    const int64_t stride = static_cast<int64_t>(blocks_per_b) * kThreads;
+
+    // i^{y_mod4}: 0 -> (1, 0), 1 -> (0, 1), 2 -> (-1, 0), 3 -> (0, -1)
+    const float yr = (y_mod4 == 0) ? 1.0f : ((y_mod4 == 2) ? -1.0f : 0.0f);
+    const float yi = (y_mod4 == 1) ? 1.0f : ((y_mod4 == 3) ? -1.0f : 0.0f);
+
+    float s = 0.0f;
+    for (int64_t i = static_cast<int64_t>(bx) * kThreads + threadIdx.x; i < dim_n; i += stride) {
+        const uint64_t partner = static_cast<uint64_t>(i) ^ x_mask;
+        const int z_par = __popcll(partner & z_mask) & 1;
+        const float sgn = z_par ? -1.0f : 1.0f;
+        const auto a = cplx::internal::cplx_io<Z>::load(sv_b + i);
+        const auto p = cplx::internal::cplx_io<Z>::load(sv_b + partner);
+        // Re(conj(a) * sgn * (yr + i*yi) * p)
+        const float cr = static_cast<float>(p.re) * yr - static_cast<float>(p.im) * yi;
+        const float ci = static_cast<float>(p.re) * yi + static_cast<float>(p.im) * yr;
+        s += sgn * (static_cast<float>(a.re) * cr + static_cast<float>(a.im) * ci);
+    }
+
+    constexpr int kWarps = kThreads / 32;
+    __shared__ float smem[kWarps];
+    const float btot = block_sum<kWarps>(s, smem);
+    if (threadIdx.x == 0) {
+        atomicAdd(partial_exp + b, btot);
+    }
+}
+
+// =========================================================================
+// 6. Audio / STFT DeepFilter 2D Filtering
+// =========================================================================
+
+template <typename Z>
+__global__ void deep_filter_2d_fwd_kernel(const Z* __restrict__ x,
+                                          const Z* __restrict__ w,
+                                          Z* __restrict__ out_y,
+                                          int64_t B,
+                                          int64_t T,
+                                          int64_t F,
+                                          int kT,
+                                          int kF,
+                                          int center_t) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= B * T * F) return;
+    const int64_t f = idx % F;
+    const int64_t tmp = idx / F;
+    const int64_t t = tmp % T;
+    const int64_t b = tmp / T;
+
+    const int n_taps = kT * kF;
+    const Z* xb = x + b * T * F;
+    const Z* w_pt = w + idx * n_taps;
+    const int center_f = kF / 2;
+
+    float yr = 0.0f, yi = 0.0f;
+    for (int dt = 0; dt < kT; ++dt) {
+        const int64_t tt = t - (dt - center_t);
+        if (tt < 0 || tt >= T) continue;
+        for (int df = 0; df < kF; ++df) {
+            const int64_t ff = f + (df - center_f);
+            if (ff < 0 || ff >= F) continue;
+            const auto xv = cplx::internal::cplx_io<Z>::load(xb + tt * F + ff);
+            const auto wv = cplx::internal::cplx_io<Z>::load(w_pt + dt * kF + df);
+            yr += static_cast<float>(wv.re) * static_cast<float>(xv.re) -
+                  static_cast<float>(wv.im) * static_cast<float>(xv.im);
+            yi += static_cast<float>(wv.re) * static_cast<float>(xv.im) +
+                  static_cast<float>(wv.im) * static_cast<float>(xv.re);
+        }
+    }
+    cplx::internal::cplx_io<Z>::store(out_y + idx, cplx::cfloat(yr, yi));
+}
+
+template <typename Z>
+__global__ void deep_filter_2d_bwd_kernel(const Z* __restrict__ grad_out,
+                                          const Z* __restrict__ x,
+                                          const Z* __restrict__ w,
+                                          Z* __restrict__ grad_x,
+                                          Z* __restrict__ grad_w,
+                                          int64_t B,
+                                          int64_t T,
+                                          int64_t F,
+                                          int kT,
+                                          int kF,
+                                          int center_t) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= B * T * F) return;
+    const int64_t f = idx % F;
+    const int64_t tmp = idx / F;
+    const int64_t t = tmp % T;
+    const int64_t b = tmp / T;
+
+    const int n_taps = kT * kF;
+    const int center_f = kF / 2;
+
+    if (grad_w != nullptr) {
+        const auto gv = cplx::internal::cplx_io<Z>::load(grad_out + idx);
+        const float gr = static_cast<float>(gv.re), gi = static_cast<float>(gv.im);
+        const Z* xb = x + b * T * F;
+        Z* gw_pt = grad_w + idx * n_taps;
+        for (int dt = 0; dt < kT; ++dt) {
+            const int64_t tt = t - (dt - center_t);
+            const bool t_ok = (tt >= 0 && tt < T);
+            for (int df = 0; df < kF; ++df) {
+                const int64_t ff = f + (df - center_f);
+                if (t_ok && ff >= 0 && ff < F) {
+                    const auto xv = cplx::internal::cplx_io<Z>::load(xb + tt * F + ff);
+                    const float xr = static_cast<float>(xv.re), xi = static_cast<float>(xv.im);
+                    cplx::internal::cplx_io<Z>::store(
+                        gw_pt + dt * kF + df, cplx::cfloat(gr * xr + gi * xi, gi * xr - gr * xi));
+                } else {
+                    cplx::internal::cplx_io<Z>::store(gw_pt + dt * kF + df, cplx::cfloat(0.0f, 0.0f));
+                }
+            }
+        }
+    }
+
+    if (grad_x != nullptr) {
+        // Y[t_out, f_out] = sum_{dt, df} W[t_out, f_out, dt, df] * X[t_out - (dt - center_t), f_out + (df - center_f)]
+        // So X[t, f] appears at t_out = t + (dt - center_t), f_out = f - (df - center_f)
+        const Z* gb = grad_out + b * T * F;
+        const Z* wb = w + b * T * F * n_taps;
+        float gxr = 0.0f, gxi = 0.0f;
+        for (int dt = 0; dt < kT; ++dt) {
+            const int64_t t_out = t + (dt - center_t);
+            if (t_out < 0 || t_out >= T) continue;
+            for (int df = 0; df < kF; ++df) {
+                const int64_t f_out = f - (df - center_f);
+                if (f_out < 0 || f_out >= F) continue;
+                const int64_t out_off = t_out * F + f_out;
+                const auto gv = cplx::internal::cplx_io<Z>::load(gb + out_off);
+                const auto wv = cplx::internal::cplx_io<Z>::load(wb + out_off * n_taps + dt * kF + df);
+                // g * conj(w)
+                gxr += static_cast<float>(gv.re) * static_cast<float>(wv.re) +
+                       static_cast<float>(gv.im) * static_cast<float>(wv.im);
+                gxi += static_cast<float>(gv.im) * static_cast<float>(wv.re) -
+                       static_cast<float>(gv.re) * static_cast<float>(wv.im);
+            }
+        }
+        cplx::internal::cplx_io<Z>::store(grad_x + idx, cplx::cfloat(gxr, gxi));
+    }
+}
+
+}  // namespace
+
+extern "C" {
+
+CPLX_API int32_t cplx_nufft2d_interp(const cplx_tensor_desc_t* grid,
+                                    const cplx_tensor_desc_t* traj_yx,
+                                    const cplx_tensor_desc_t* out_vals,
+                                    int32_t width_j,
+                                    float beta,
+                                    void* stream_ptr) {
+    int64_t ng = 0, nt = 0, no = 0;
+    if (!cplx::internal::validate_contiguous_tensor(grid, "grid", ng) ||
+        !cplx::internal::validate_contiguous_tensor(traj_yx, "traj_yx", nt) ||
+        !cplx::internal::validate_contiguous_tensor(out_vals, "out_vals", no)) return -1;
+    if (grid->ndim != 3 || traj_yx->ndim != 2 || traj_yx->shape[1] != 2 ||
+        out_vals->ndim != 2 || grid->dtype != out_vals->dtype || traj_yx->dtype != CPLX_DTYPE_F32) {
+        return cplx::internal::fail("nufft2d_interp expects grid[B,Hg,Wg], traj[M,2] f32, out[B,M]");
+    }
+    if (width_j < 1 || width_j > 8) return cplx::internal::fail("width_j must be in [1, 8]");
+    const int64_t B = grid->shape[0], Hg = grid->shape[1], Wg = grid->shape[2], M = traj_yx->shape[0];
+    if (out_vals->shape[0] != B || out_vals->shape[1] != M) return cplx::internal::fail("out_vals shape mismatch");
+    if (B == 0 || M == 0) return 0;
+
+    // Host I0(beta) inverse (beta usually ~ 2.34 * J)
+    // Simple series for I0(beta) accurate on host
+    double sum = 1.0, term = 1.0, y2 = 0.25 * static_cast<double>(beta) * static_cast<double>(beta);
+    for (int k = 1; k < 30; ++k) {
+        term *= y2 / (static_cast<double>(k) * k);
+        sum += term;
+        if (term < 1e-14 * sum) break;
+    }
+    const float inv_i0 = static_cast<float>(1.0 / sum);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+
+    return dispatch_cplx(grid->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        nufft2d_interp_kernel<Z><<<grid_for(B * M), 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(grid->data),
+            reinterpret_cast<const float*>(traj_yx->data),
+            reinterpret_cast<Z*>(out_vals->data),
+            B, static_cast<int>(Hg), static_cast<int>(Wg), M, width_j, beta, inv_i0);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "nufft2d_interp_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_nufft2d_spread(const cplx_tensor_desc_t* vals,
+                                    const cplx_tensor_desc_t* traj_yx,
+                                    const cplx_tensor_desc_t* out_grid,
+                                    int32_t width_j,
+                                    float beta,
+                                    void* stream_ptr) {
+    int64_t nv = 0, nt = 0, ng = 0;
+    if (!cplx::internal::validate_contiguous_tensor(vals, "vals", nv) ||
+        !cplx::internal::validate_contiguous_tensor(traj_yx, "traj_yx", nt) ||
+        !cplx::internal::validate_contiguous_tensor(out_grid, "out_grid", ng)) return -1;
+    if (out_grid->ndim != 3 || traj_yx->ndim != 2 || traj_yx->shape[1] != 2 ||
+        vals->ndim != 2 || vals->dtype != out_grid->dtype || traj_yx->dtype != CPLX_DTYPE_F32) {
+        return cplx::internal::fail("nufft2d_spread expects vals[B,M], traj[M,2] f32, out_grid[B,Hg,Wg]");
+    }
+    if (width_j < 1 || width_j > 8) return cplx::internal::fail("width_j must be in [1, 8]");
+    const int64_t B = out_grid->shape[0], Hg = out_grid->shape[1], Wg = out_grid->shape[2], M = traj_yx->shape[0];
+    if (vals->shape[0] != B || vals->shape[1] != M) return cplx::internal::fail("vals shape mismatch");
+    if (ng == 0) return 0;
+
+    double sum = 1.0, term = 1.0, y2 = 0.25 * static_cast<double>(beta) * static_cast<double>(beta);
+    for (int k = 1; k < 30; ++k) {
+        term *= y2 / (static_cast<double>(k) * k);
+        sum += term;
+        if (term < 1e-14 * sum) break;
+    }
+    const float inv_i0 = static_cast<float>(1.0 / sum);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+
+    float* g_f = nullptr;
+    const bool is_cf32 = (out_grid->dtype == CPLX_DTYPE_CFLOAT);
+    if (is_cf32) {
+        g_f = reinterpret_cast<float*>(out_grid->data);
+    } else {
+        if (cudaMallocAsync(&g_f, static_cast<size_t>(ng * 2) * sizeof(float), stream) != cudaSuccess) {
+            return cplx::internal::fail("cudaMallocAsync nufft_spread failed");
+        }
+    }
+    cudaMemsetAsync(g_f, 0, static_cast<size_t>(ng * 2) * sizeof(float), stream);
+
+    const int32_t rc = dispatch_cplx(vals->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (M > 0) {
+            nufft2d_spread_kernel<Z><<<grid_for(B * M), 256, 0, stream>>>(
+                reinterpret_cast<const Z*>(vals->data),
+                reinterpret_cast<const float*>(traj_yx->data),
+                g_f, B, static_cast<int>(Hg), static_cast<int>(Wg), M, width_j, beta, inv_i0);
+            const cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "nufft2d_spread_kernel");
+        }
+        if (!is_cf32) {
+            copy_f32_pairs_kernel<Z><<<grid_for(ng), 256, 0, stream>>>(g_f, reinterpret_cast<Z*>(out_grid->data), ng);
+            const cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "copy_f32_pairs_kernel");
+        }
+        return 0;
+    });
+    if (!is_cf32) cudaFreeAsync(g_f, stream);
+    return rc;
+}
+
+CPLX_API int32_t cplx_sar_bp_2d(const cplx_tensor_desc_t* pixels,
+                                const cplx_tensor_desc_t* ant_pos,
+                                const cplx_tensor_desc_t* range_profiles,
+                                const cplx_tensor_desc_t* out_img,
+                                float r0,
+                                float dr,
+                                float k_two_way,
+                                int32_t fast_phase,
+                                void* stream_ptr) {
+    int64_t npix_n = 0, nant_n = 0, nrp_n = 0, no_n = 0;
+    if (!cplx::internal::validate_contiguous_tensor(pixels, "pixels", npix_n) ||
+        !cplx::internal::validate_contiguous_tensor(ant_pos, "ant_pos", nant_n) ||
+        !cplx::internal::validate_contiguous_tensor(range_profiles, "range_profiles", nrp_n) ||
+        !cplx::internal::validate_contiguous_tensor(out_img, "out_img", no_n)) return -1;
+    if (pixels->ndim != 2 || pixels->shape[1] != 3 || ant_pos->ndim != 2 || ant_pos->shape[1] != 3 ||
+        range_profiles->ndim != 2 || range_profiles->shape[0] != ant_pos->shape[0] ||
+        out_img->shape[0] != pixels->shape[0] || range_profiles->dtype != out_img->dtype) {
+        return cplx::internal::fail("sar_bp_2d shape/dtype mismatch");
+    }
+    const int64_t Npix = pixels->shape[0], Npulses = ant_pos->shape[0], Nr = range_profiles->shape[1];
+    if (Npix == 0 || Npulses == 0 || Nr < 2) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(out_img->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        sar_bp_2d_kernel<Z, 256><<<grid_for(Npix, 256), 256, 0, stream>>>(
+            reinterpret_cast<const float*>(pixels->data),
+            reinterpret_cast<const float*>(ant_pos->data),
+            reinterpret_cast<const Z*>(range_profiles->data),
+            reinterpret_cast<Z*>(out_img->data),
+            Npix, Npulses, static_cast<int>(Nr), r0, 1.0f / dr, k_two_way, fast_phase);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "sar_bp_2d_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_hermitian_gram_solve(const cplx_tensor_desc_t* H,
+                                           const cplx_tensor_desc_t* y,
+                                           const cplx_tensor_desc_t* out_x,
+                                           float alpha,
+                                           void* stream_ptr) {
+    int64_t nh = 0, ny = 0, nx = 0;
+    if (!cplx::internal::validate_contiguous_tensor(H, "H", nh) ||
+        !cplx::internal::validate_contiguous_tensor(y, "y", ny) ||
+        !cplx::internal::validate_contiguous_tensor(out_x, "out_x", nx)) return -1;
+    if (H->ndim != 3 || y->ndim != 3 || out_x->ndim != 3 ||
+        H->shape[0] != y->shape[0] || H->shape[1] != y->shape[1] ||
+        out_x->shape[0] != H->shape[0] || out_x->shape[1] != H->shape[2] || out_x->shape[2] != y->shape[2] ||
+        H->dtype != y->dtype || H->dtype != out_x->dtype) {
+        return cplx::internal::fail("hermitian_gram_solve expects H[B,R,K], y[B,R,M], out[B,K,M]");
+    }
+    const int64_t B = H->shape[0], R = H->shape[1], K = H->shape[2], M = y->shape[2];
+    if (K < 1 || K > 16) return cplx::internal::fail("hermitian_gram_solve fast kernel supports 1 <= K <= 16");
+    if (B == 0 || R == 0 || M == 0) return 0;
+
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    constexpr int kWarps = 4;
+    const dim3 threads(32, kWarps);
+    const unsigned int blocks = static_cast<unsigned int>((B + kWarps - 1) / kWarps);
+    return dispatch_cplx(H->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        hermitian_gram_solve_warp_kernel<Z, kWarps><<<blocks, threads, 0, stream>>>(
+            reinterpret_cast<const Z*>(H->data), reinterpret_cast<const Z*>(y->data),
+            reinterpret_cast<Z*>(out_x->data),
+            B, static_cast<int>(R), static_cast<int>(K), static_cast<int>(M), alpha);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "hermitian_gram_solve_warp_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_rf_memory_poly_fwd(const cplx_tensor_desc_t* x,
+                                          const cplx_tensor_desc_t* coef,
+                                          const cplx_tensor_desc_t* out_y,
+                                          void* stream_ptr) {
+    int64_t nx = 0, nc = 0, ny = 0;
+    if (!cplx::internal::validate_contiguous_tensor(x, "x", nx) ||
+        !cplx::internal::validate_contiguous_tensor(coef, "coef", nc) ||
+        !cplx::internal::validate_contiguous_tensor(out_y, "out_y", ny)) return -1;
+    if (x->ndim != 2 || coef->ndim != 2 || !cplx::internal::same_shape(x, out_y) ||
+        x->dtype != coef->dtype || x->dtype != out_y->dtype) {
+        return cplx::internal::fail("rf_memory_poly expects x[B,T], coef[M,P], out[B,T]");
+    }
+    if (nx == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(x->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        rf_memory_poly_fwd_kernel<Z><<<grid_for(nx), 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(x->data), reinterpret_cast<const Z*>(coef->data),
+            reinterpret_cast<Z*>(out_y->data), x->shape[0], x->shape[1],
+            static_cast<int>(coef->shape[0]), static_cast<int>(coef->shape[1]));
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "rf_memory_poly_fwd_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_rf_memory_poly_bwd(const cplx_tensor_desc_t* grad_out,
+                                          const cplx_tensor_desc_t* x,
+                                          const cplx_tensor_desc_t* coef,
+                                          const cplx_tensor_desc_t* grad_x,
+                                          const cplx_tensor_desc_t* grad_coef,
+                                          void* stream_ptr) {
+    int64_t ngo = 0, nx = 0, nc = 0;
+    if (!cplx::internal::validate_contiguous_tensor(grad_out, "grad_out", ngo) ||
+        !cplx::internal::validate_contiguous_tensor(x, "x", nx) ||
+        !cplx::internal::validate_contiguous_tensor(coef, "coef", nc)) return -1;
+    if (nx == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const int M_taps = static_cast<int>(coef->shape[0]), P_orders = static_cast<int>(coef->shape[1]);
+
+    float* gc_f = nullptr;
+    const bool gc_cf32 = (grad_coef != nullptr && grad_coef->dtype == CPLX_DTYPE_CFLOAT);
+    if (grad_coef != nullptr) {
+        if (gc_cf32) gc_f = reinterpret_cast<float*>(grad_coef->data);
+        else cudaMallocAsync(&gc_f, static_cast<size_t>(nc * 2) * sizeof(float), stream);
+        cudaMemsetAsync(gc_f, 0, static_cast<size_t>(nc * 2) * sizeof(float), stream);
+    }
+
+    const int32_t rc = dispatch_cplx(x->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (grad_x != nullptr) {
+            rf_memory_poly_bwd_dx_kernel<Z><<<grid_for(nx), 256, 0, stream>>>(
+                reinterpret_cast<const Z*>(grad_out->data), reinterpret_cast<const Z*>(x->data),
+                reinterpret_cast<const Z*>(coef->data), reinterpret_cast<Z*>(grad_x->data),
+                x->shape[0], x->shape[1], M_taps, P_orders);
+            const cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "rf_memory_poly_bwd_dx_kernel");
+        }
+        if (grad_coef != nullptr) {
+            const int blocks_x = static_cast<int>(std::min<int64_t>(32, (nx + 255) / 256));
+            const dim3 grid_c(static_cast<unsigned int>(blocks_x), static_cast<unsigned int>(M_taps * P_orders));
+            rf_memory_poly_bwd_dcoef_kernel<Z><<<grid_c, 256, 0, stream>>>(
+                reinterpret_cast<const Z*>(grad_out->data), reinterpret_cast<const Z*>(x->data),
+                gc_f, x->shape[0], x->shape[1], M_taps, P_orders);
+            cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "rf_memory_poly_bwd_dcoef_kernel");
+            if (!gc_cf32) {
+                copy_f32_pairs_kernel<Z><<<grid_for(nc), 256, 0, stream>>>(
+                    gc_f, reinterpret_cast<Z*>(grad_coef->data), nc);
+                err = cudaGetLastError();
+                if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "copy_f32_pairs_kernel");
+            }
+        }
+        return 0;
+    });
+    if (grad_coef != nullptr && !gc_cf32) cudaFreeAsync(gc_f, stream);
+    return rc;
+}
+
+CPLX_API int32_t cplx_quantum_gate_1q(const cplx_tensor_desc_t* sv_in,
+                                      const cplx_tensor_desc_t* sv_out,
+                                      const cplx_tensor_desc_t* u2x2,
+                                      int32_t num_qubits,
+                                      int32_t target_qubit,
+                                      void* stream_ptr) {
+    int64_t ni = 0, no = 0, nu = 0;
+    if (!cplx::internal::validate_contiguous_tensor(sv_in, "sv_in", ni) ||
+        !cplx::internal::validate_contiguous_tensor(sv_out, "sv_out", no) ||
+        !cplx::internal::validate_contiguous_tensor(u2x2, "u2x2", nu)) return -1;
+    if (num_qubits < 1 || num_qubits > 30 || target_qubit < 0 || target_qubit >= num_qubits || nu != 4) {
+        return cplx::internal::fail("quantum_gate_1q invalid qubits or u2x2");
+    }
+    const int64_t dim_n = 1LL << num_qubits;
+    if (ni != no || (ni % dim_n) != 0 || sv_in->dtype != sv_out->dtype || sv_in->dtype != u2x2->dtype) {
+        return cplx::internal::fail("quantum_gate_1q shape/dtype mismatch");
+    }
+    const int64_t B = ni / dim_n;
+    const int64_t pairs = B * (dim_n >> 1);
+    if (pairs == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(sv_in->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        quantum_gate_1q_kernel<Z><<<grid_for(pairs), 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(sv_in->data), reinterpret_cast<Z*>(sv_out->data),
+            reinterpret_cast<const Z*>(u2x2->data), B, dim_n, target_qubit);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "quantum_gate_1q_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_quantum_gate_2q(const cplx_tensor_desc_t* sv_in,
+                                      const cplx_tensor_desc_t* sv_out,
+                                      const cplx_tensor_desc_t* u4x4,
+                                      int32_t num_qubits,
+                                      int32_t q0,
+                                      int32_t q1,
+                                      void* stream_ptr) {
+    int64_t ni = 0, no = 0, nu = 0;
+    if (!cplx::internal::validate_contiguous_tensor(sv_in, "sv_in", ni) ||
+        !cplx::internal::validate_contiguous_tensor(sv_out, "sv_out", no) ||
+        !cplx::internal::validate_contiguous_tensor(u4x4, "u4x4", nu)) return -1;
+    if (num_qubits < 2 || num_qubits > 30 || q0 < 0 || q1 < 0 || q0 >= num_qubits || q1 >= num_qubits || q0 == q1 || nu != 16) {
+        return cplx::internal::fail("quantum_gate_2q invalid qubits or u4x4");
+    }
+    const int64_t dim_n = 1LL << num_qubits;
+    if (ni != no || (ni % dim_n) != 0 || sv_in->dtype != sv_out->dtype || sv_in->dtype != u4x4->dtype) {
+        return cplx::internal::fail("quantum_gate_2q shape/dtype mismatch");
+    }
+    const int64_t B = ni / dim_n;
+    const int64_t quads = B * (dim_n >> 2);
+    if (quads == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(sv_in->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        quantum_gate_2q_kernel<Z><<<grid_for(quads), 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(sv_in->data), reinterpret_cast<Z*>(sv_out->data),
+            reinterpret_cast<const Z*>(u4x4->data), B, dim_n, q0, q1);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "quantum_gate_2q_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_quantum_pauli_exp(const cplx_tensor_desc_t* sv,
+                                        const cplx_tensor_desc_t* out_exp,
+                                        uint64_t z_mask,
+                                        uint64_t x_mask,
+                                        int32_t y_count,
+                                        void* stream_ptr) {
+    int64_t nsv = 0, no = 0;
+    if (!cplx::internal::validate_contiguous_tensor(sv, "sv", nsv) ||
+        !cplx::internal::validate_contiguous_tensor(out_exp, "out_exp", no)) return -1;
+    if (out_exp->dtype != CPLX_DTYPE_F32 || no <= 0 || (nsv % no) != 0) {
+        return cplx::internal::fail("quantum_pauli_exp expects sv[B,2^n] and out[B] f32");
+    }
+    const int64_t B = no, dim_n = nsv / B;
+    if (dim_n <= 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    cudaMemsetAsync(out_exp->data, 0, static_cast<size_t>(B) * sizeof(float), stream);
+    const int blocks_per_b = static_cast<int>(std::min<int64_t>(256, (dim_n + 255) / 256));
+    const dim3 grid_e(static_cast<unsigned int>(blocks_per_b), static_cast<unsigned int>(B));
+    const int y_mod4 = ((y_count % 4) + 4) % 4;
+    return dispatch_cplx(sv->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        quantum_pauli_exp_kernel<Z, 256><<<grid_e, 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(sv->data), reinterpret_cast<float*>(out_exp->data),
+            B, dim_n, z_mask, x_mask, y_mod4, blocks_per_b);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "quantum_pauli_exp_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_deep_filter_2d_fwd(const cplx_tensor_desc_t* x,
+                                          const cplx_tensor_desc_t* w,
+                                          const cplx_tensor_desc_t* out_y,
+                                          int32_t k_time,
+                                          int32_t k_freq,
+                                          int32_t center_t,
+                                          void* stream_ptr) {
+    int64_t nx = 0, nw = 0, ny = 0;
+    if (!cplx::internal::validate_contiguous_tensor(x, "x", nx) ||
+        !cplx::internal::validate_contiguous_tensor(w, "w", nw) ||
+        !cplx::internal::validate_contiguous_tensor(out_y, "out_y", ny)) return -1;
+    if (x->ndim != 3 || w->ndim != 4 || w->shape[3] != static_cast<int64_t>(k_time) * k_freq ||
+        !cplx::internal::same_shape(x, out_y) || x->dtype != w->dtype || x->dtype != out_y->dtype) {
+        return cplx::internal::fail("deep_filter_2d expects x[B,T,F], w[B,T,F,kT*kF], out[B,T,F]");
+    }
+    if (nx == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(x->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        deep_filter_2d_fwd_kernel<Z><<<grid_for(nx), 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(x->data), reinterpret_cast<const Z*>(w->data),
+            reinterpret_cast<Z*>(out_y->data),
+            x->shape[0], x->shape[1], x->shape[2], k_time, k_freq, center_t);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "deep_filter_2d_fwd_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_deep_filter_2d_bwd(const cplx_tensor_desc_t* grad_out,
+                                          const cplx_tensor_desc_t* x,
+                                          const cplx_tensor_desc_t* w,
+                                          const cplx_tensor_desc_t* grad_x,
+                                          const cplx_tensor_desc_t* grad_w,
+                                          int32_t k_time,
+                                          int32_t k_freq,
+                                          int32_t center_t,
+                                          void* stream_ptr) {
+    int64_t ngo = 0, nx = 0, nw = 0;
+    if (!cplx::internal::validate_contiguous_tensor(grad_out, "grad_out", ngo) ||
+        !cplx::internal::validate_contiguous_tensor(x, "x", nx) ||
+        !cplx::internal::validate_contiguous_tensor(w, "w", nw)) return -1;
+    if (nx == 0) return 0;
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(x->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        deep_filter_2d_bwd_kernel<Z><<<grid_for(nx), 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(grad_out->data), reinterpret_cast<const Z*>(x->data),
+            reinterpret_cast<const Z*>(w->data),
+            grad_x ? reinterpret_cast<Z*>(grad_x->data) : nullptr,
+            grad_w ? reinterpret_cast<Z*>(grad_w->data) : nullptr,
+            x->shape[0], x->shape[1], x->shape[2], k_time, k_freq, center_t);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "deep_filter_2d_bwd_kernel");
+    });
+}
+
+}  // extern "C"

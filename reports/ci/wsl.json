@@ -1,0 +1,53 @@
+{
+  "timestamp": "2026-11-27T20:35:52.034619+00:00",
+  "lanes": [
+    {
+      "name": "cuda13.5-wsl-gcc",
+      "platform": "wsl",
+      "cuda_root": "/usr/local/cuda-13.5",
+      "execute": true,
+      "returncode": 0,
+      "ok": true,
+      "stdout_tail": "      Start 13: hygiene_host_fastmath\n13/25 Test #13: hygiene_host_fastmath .....................   Passed    0.18 sec\n      Start 14: hygiene_cpp17_cplx_complex_hpp\n14/25 Test #14: hygiene_cpp17_cplx_complex_hpp ............   Passed    0.45 sec\n      Start 15: hygiene_cpp17_cplx_type_hpp\n15/25 Test #15: hygiene_cpp17_cplx_type_hpp ...............   Passed    0.44 sec\n      Start 16: hygiene_cpp17_cplx_arith_hpp\n16/25 Test #16: hygiene_cpp17_cplx_arith_hpp ..............   Passed    0.42 sec\n      Start 17: hygiene_cpp17_cplx_parts_hpp\n17/25 Test #17: hygiene_cpp17_cplx_parts_hpp ..............   Passed    0.43 sec\n      Start 18: hygiene_cpp17_cplx_classify_hpp\n18/25 Test #18: hygiene_cpp17_cplx_classify_hpp ...........   Passed    0.44 sec\n      Start 19: hygiene_cpp17_cplx_expfam_hpp\n19/25 Test #19: hygiene_cpp17_cplx_expfam_hpp .............   Passed    0.44 sec\n      Start 20: hygiene_cpp17_cplx_trig_hpp\n20/25 Test #20: hygiene_cpp17_cplx_trig_hpp ...............   Passed    0.46 sec\n      Start 21: hygiene_cpp17_cplx_fast_hpp\n21/25 Test #21: hygiene_cpp17_cplx_fast_hpp ...............   Passed    0.45 sec\n      Start 22: hygiene_cpp17_cplx_interop_hpp\n22/25 Test #22: hygiene_cpp17_cplx_interop_hpp ............   Passed    0.65 sec\n      Start 23: hygiene_cpp17_cplx_detail_config_hpp\n23/25 Test #23: hygiene_cpp17_cplx_detail_config_hpp ......   Passed    0.14 sec\n      Start 24: hygiene_cpp17_cplx_detail_fp_traits_hpp\n24/25 Test #24: hygiene_cpp17_cplx_detail_fp_traits_hpp ...   Passed    0.43 sec\n      Start 25: hygiene_cpp17_cplx_detail_backend_hpp\n25/25 Test #25: hygiene_cpp17_cplx_detail_backend_hpp .....   Passed    0.14 sec\n\n100% tests passed out of 25\n\nTotal Test time (real) =   7.46 sec",
+      "stderr_tail": "\n"
+    },
+    {
+      "name": "cuda13.5-wsl-clang",
+      "platform": "wsl",
+      "cuda_root": "/usr/local/cuda-13.5",
+      "execute": true,
+      "returncode": 0,
+      "ok": true,
+      "stdout_tail": "      Start 13: hygiene_host_fastmath\n13/25 Test #13: hygiene_host_fastmath .....................   Passed    0.21 sec\n      Start 14: hygiene_cpp17_cplx_complex_hpp\n14/25 Test #14: hygiene_cpp17_cplx_complex_hpp ............   Passed    0.33 sec\n      Start 15: hygiene_cpp17_cplx_type_hpp\n15/25 Test #15: hygiene_cpp17_cplx_type_hpp ...............   Passed    0.31 sec\n      Start 16: hygiene_cpp17_cplx_arith_hpp\n16/25 Test #16: hygiene_cpp17_cplx_arith_hpp ..............   Passed    0.29 sec\n      Start 17: hygiene_cpp17_cplx_parts_hpp\n17/25 Test #17: hygiene_cpp17_cplx_parts_hpp ..............   Passed    0.30 sec\n      Start 18: hygiene_cpp17_cplx_classify_hpp\n18/25 Test #18: hygiene_cpp17_cplx_classify_hpp ...........   Passed    0.32 sec\n      Start 19: hygiene_cpp17_cplx_expfam_hpp\n19/25 Test #19: hygiene_cpp17_cplx_expfam_hpp .............   Passed    0.30 sec\n      Start 20: hygiene_cpp17_cplx_trig_hpp\n20/25 Test #20: hygiene_cpp17_cplx_trig_hpp ...............   Passed    0.30 sec\n      Start 21: hygiene_cpp17_cplx_fast_hpp\n21/25 Test #21: hygiene_cpp17_cplx_fast_hpp ...............   Passed    0.32 sec\n      Start 22: hygiene_cpp17_cplx_interop_hpp\n22/25 Test #22: hygiene_cpp17_cplx_interop_hpp ............   Passed    0.41 sec\n      Start 23: hygiene_cpp17_cplx_detail_config_hpp\n23/25 Test #23: hygiene_cpp17_cplx_detail_config_hpp ......   Passed    0.12 sec\n      Start 24: hygiene_cpp17_cplx_detail_fp_traits_hpp\n24/25 Test #24: hygiene_cpp17_cplx_detail_fp_traits_hpp ...   Passed    0.31 sec\n      Start 25: hygiene_cpp17_cplx_detail_backend_hpp\n25/25 Test #25: hygiene_cpp17_cplx_detail_backend_hpp .....   Passed    0.13 sec\n\n100% tests passed out of 25\n\nTotal Test time (real) =   6.15 sec",
+      "stderr_tail": "\n"
+    },
+    {
+      "name": "cuda13.5-wsl-multiarch",
+      "platform": "wsl",
+      "cuda_root": "/usr/local/cuda-13.5",
+      "execute": false,
+      "returncode": 0,
+      "ok": true,
+      "stdout_tail": "[24/43] Building CUDA object CMakeFiles/cplx_ops.dir/src/ops_norm_scan.cu.o\n[25/43] Building CUDA object tests/unit/hygiene/CMakeFiles/hygiene_no_half_macros.dir/generated/no_half_cplx_expfam_hpp.cu.o\n[26/43] Building CUDA object tests/unit/hygiene/CMakeFiles/hygiene_no_half_macros.dir/generated/no_half_cplx_detail_backend_hpp.cu.o\n[27/43] Building CUDA object tests/CMakeFiles/test_trig.dir/unit/test_trig.cu.o\n[28/43] Linking CUDA executable tests/test_trig\n[29/43] Building CUDA object tests/unit/hygiene/CMakeFiles/hygiene_no_half_macros.dir/generated/no_half_cplx_fast_hpp.cu.o\n[30/43] Building CUDA object tests/unit/hygiene/CMakeFiles/hygiene_no_half_macros.dir/generated/no_half_cplx_trig_hpp.cu.o\n[31/43] Building CUDA object tests/CMakeFiles/test_expfam.dir/unit/test_expfam.cu.o\n[32/43] Linking CUDA executable tests/test_expfam\n[33/43] Building CUDA object tests/unit/hygiene/CMakeFiles/hygiene_no_half_macros.dir/generated/no_half_cplx_detail_fp_traits_hpp.cu.o\n[34/43] Building CUDA object tests/unit/hygiene/CMakeFiles/hygiene_fp16_after.dir/generated/fp16_after.cu.o\n[35/43] Building CUDA object tests/unit/hygiene/CMakeFiles/hygiene_no_half_macros.dir/generated/no_half_cplx_interop_hpp.cu.o\n[36/43] Building CUDA object tests/CMakeFiles/test_linalg.dir/unit/test_linalg.cu.o\n[37/43] Linking CUDA executable tests/test_linalg\n[38/43] Building CUDA object tests/CMakeFiles/test_guard_zones.dir/unit/test_guard_zones.cu.o\n[39/43] Building CUDA object CMakeFiles/cplx_ops.dir/src/ops_wave_vsa_geom.cu.o\n/mnt/e/Cuda_Complex/src/ops_wave_vsa_geom.cu(20): warning #177-D: function \"<unnamed>::warp_sum_all\" was declared but never referenced\n  __attribute__((device)) __inline__ __attribute__((always_inline)) float warp_sum_all(float v) {\n                                                                          ^\n\nRemark: The warnings can be suppressed with \"-diag-suppress <warning-number>\"\n\n/mnt/e/Cuda_Complex/src/ops_wave_vsa_geom.cu(25): warning #177-D: function \"<unnamed>::warp_max_all\" was declared but never referenced\n  __attribute__((device)) __inline__ __attribute__((always_inline)) float warp_max_all(float v) {\n                                                                          ^\n\n[40/43] Linking CUDA shared library libcplx_ops.so\n[41/43] Linking CUDA executable tests/test_ops\n[42/43] Linking CUDA executable tests/test_domains\n[43/43] Linking CUDA executable tests/test_guard_zones",
+      "stderr_tail": ""
+    }
+  ],
+  "host": [
+    {
+      "compiler": "gcc",
+      "ok": true,
+      "warnings_as_errors": "-Wall -Wextra -Werror",
+      "fastmath_blocked": true,
+      "stdout_tail": "[doctest] doctest version is \"2.5.3\"\n[doctest] run with \"--help\" for options\n===============================================================================\n[doctest] test cases:    2 |    2 passed | 0 failed | 0 skipped\n[doctest] assertions: 4806 | 4806 passed | 0 failed |\n[doctest] Status: SUCCESS!\n",
+      "build_stderr": ""
+    },
+    {
+      "compiler": "clang",
+      "ok": true,
+      "warnings_as_errors": "-Wall -Wextra -Werror",
+      "fastmath_blocked": true,
+      "stdout_tail": "[doctest] doctest version is \"2.5.3\"\n[doctest] run with \"--help\" for options\n===============================================================================\n[doctest] test cases:    2 |    2 passed | 0 failed | 0 skipped\n[doctest] assertions: 4806 | 4806 passed | 0 failed |\n[doctest] Status: SUCCESS!\n",
+      "build_stderr": ""
+    }
+  ]
+}

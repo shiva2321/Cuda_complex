@@ -1,0 +1,30 @@
+# Build outputs
+build/
+out/
+
+# Python virtual environments and caches
+.venv*/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.hypothesis/
+
+# Ephemeral run reports (reports/baseline/ is tracked)
+reports/runs/
+
+# Compiled test binaries and temporary installer artifacts
+*.exe
+*.obj
+*.exp
+*.lib
+*.pdb
+*.tmp
+.cache/
+python/cplx_torch/_native/*.dll
+python/cplx_torch/_native/*.pyd
+python/cplx_torch/_native/*.so
+python/cplx_torch/_native/*.lib
+python/cplx_torch/_native/*.exp
+bench/smoke/
+scripts/_profile_tmp.py

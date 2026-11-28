@@ -1,0 +1,8 @@
+{
+  "compiler": "clang",
+  "ok": true,
+  "warnings_as_errors": "-Wall -Wextra -Werror",
+  "fastmath_blocked": true,
+  "stdout_tail": "[doctest] doctest version is \"2.5.3\"\n[doctest] run with \"--help\" for options\n===============================================================================\n[doctest] test cases:    2 |    2 passed | 0 failed | 0 skipped\n[doctest] assertions: 4806 | 4806 passed | 0 failed |\n[doctest] Status: SUCCESS!\n",
+  "build_stderr": ""
+}

@@ -1,0 +1,38 @@
+{
+  "lanes": [
+    {
+      "name": "cuda13.5-win",
+      "platform": "win",
+      "compiler": "cl",
+      "cuda_root": "C:\\Program Files\\NVIDIA GPU Computing Toolkit\\CUDA\\v13.5",
+      "execute": true,
+      "venv": ".venv"
+    },
+    {
+      "name": "cuda13.5-wsl-gcc",
+      "platform": "wsl",
+      "compiler": "g++",
+      "cuda_root": "/usr/local/cuda-13.5",
+      "execute": true,
+      "venv": "/home/asta/.venvs/cplx-cuda13.5"
+    },
+    {
+      "name": "cuda13.5-wsl-clang",
+      "platform": "wsl",
+      "compiler": "clang++",
+      "cuda_root": "/usr/local/cuda-13.5",
+      "execute": true,
+      "venv": "/home/asta/.venvs/cplx-cuda13.5"
+    },
+    {
+      "name": "cuda13.5-wsl-multiarch",
+      "platform": "wsl",
+      "compiler": "g++",
+      "cuda_root": "/usr/local/cuda-13.5",
+      "execute": false,
+      "compile_only": true,
+      "archs": ["75", "80", "86", "89", "90", "100", "120"],
+      "venv": "/home/asta/.venvs/cplx-cuda13.5"
+    }
+  ]
+}
