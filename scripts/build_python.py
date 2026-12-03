@@ -66,9 +66,10 @@ def _vcvars64_env() -> dict[str, str]:
     if vs_dir is None:
         return dict(os.environ)
     vcvars = vs_dir / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+    if not vcvars.is_file():
+        return dict(os.environ)
     res = subprocess.run(
-        f'cmd.exe /c ""{vcvars}" >nul 2>&1 && set"',
-        shell=True,
+        ["cmd.exe", "/d", "/c", "call", str(vcvars), ">nul", "2>&1", "&&", "set"],
         text=True,
         capture_output=True,
         check=True,

@@ -18,6 +18,13 @@ __device__ __forceinline__ float warp_sum_f32(float v) {
     return v;
 }
 
+__device__ __forceinline__ float warp_allreduce_sum_f32(float v) {
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        v += __shfl_xor_sync(0xffffffffu, v, offset);
+    }
+    return v;
+}
+
 template <int kNumWarps>
 __device__ __forceinline__ float block_sum_f32(float v, float* smem) {
     const int lane = threadIdx.x & 31;
@@ -599,6 +606,129 @@ __global__ void complex_rmsnorm_bwd_dx_kernel(const Z* __restrict__ grad_out,
             load_elem(d, hr, hi, ur, ui);
             const float dxr = inv * (ur - mean_alpha * hr);
             const float dxi = inv * (ui - mean_alpha * hi);
+            cplx::internal::cplx_io<Z>::store(gx_row + d, cplx::cfloat(dxr, dxi));
+        }
+    }
+}
+
+// Warp-per-row Complex RMSNorm for small D <= 128 (8 rows per 256-thread block, zero smem/syncthreads)
+template <typename Z, typename GammaT, bool ComplexGamma>
+__global__ void complex_rmsnorm_fwd_warp_kernel(const Z* __restrict__ x,
+                                                const GammaT* __restrict__ gamma,
+                                                Z* __restrict__ out,
+                                                float* __restrict__ inv_rms_out,
+                                                int64_t M,
+                                                int64_t D,
+                                                float eps) {
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    const int64_t row = static_cast<int64_t>(blockIdx.x) * (blockDim.x >> 5) + warp;
+    if (row >= M) return;
+
+    const Z* x_row = x + row * D;
+    Z* out_row = out + row * D;
+
+    float reg_r[4], reg_i[4];
+    float sum_sq = 0.0f;
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        const int64_t d = lane + k * 32;
+        if (d < D) {
+            const auto v = cplx::internal::cplx_io<Z>::load(x_row + d);
+            reg_r[k] = static_cast<float>(v.re);
+            reg_i[k] = static_cast<float>(v.im);
+            sum_sq += reg_r[k] * reg_r[k] + reg_i[k] * reg_i[k];
+        }
+    }
+
+    const float tot_sq = warp_allreduce_sum_f32(sum_sq);
+    const float inv = rsqrtf(tot_sq / static_cast<float>(D) + eps);
+    if (lane == 0 && inv_rms_out != nullptr) {
+        inv_rms_out[row] = inv;
+    }
+
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        const int64_t d = lane + k * 32;
+        if (d < D) {
+            const float hr = reg_r[k] * inv;
+            const float hi = reg_i[k] * inv;
+            float yr = hr, yi = hi;
+            if (gamma != nullptr) {
+                if constexpr (ComplexGamma) {
+                    const auto gv = cplx::internal::cplx_io<GammaT>::load(gamma + d);
+                    const float gr = static_cast<float>(gv.re);
+                    const float gi = static_cast<float>(gv.im);
+                    yr = gr * hr - gi * hi;
+                    yi = gr * hi + gi * hr;
+                } else {
+                    const float gr = cplx::internal::storage_io<GammaT>::load(gamma + d);
+                    yr = gr * hr;
+                    yi = gr * hi;
+                }
+            }
+            cplx::internal::cplx_io<Z>::store(out_row + d, cplx::cfloat(yr, yi));
+        }
+    }
+}
+
+template <typename Z, typename GammaT, bool ComplexGamma>
+__global__ void complex_rmsnorm_bwd_dx_warp_kernel(const Z* __restrict__ grad_out,
+                                                   const Z* __restrict__ x,
+                                                   const float* __restrict__ inv_rms,
+                                                   const GammaT* __restrict__ gamma,
+                                                   Z* __restrict__ grad_x,
+                                                   int64_t M,
+                                                   int64_t D) {
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    const int64_t row = static_cast<int64_t>(blockIdx.x) * (blockDim.x >> 5) + warp;
+    if (row >= M) return;
+
+    const float inv = inv_rms[row];
+    const Z* x_row = x + row * D;
+    const Z* go_row = grad_out + row * D;
+    Z* gx_row = grad_x + row * D;
+
+    float reg_hr[4], reg_hi[4], reg_ur[4], reg_ui[4];
+    float sum_alpha = 0.0f;
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        const int64_t d = lane + k * 32;
+        if (d < D) {
+            const auto xv = cplx::internal::cplx_io<Z>::load(x_row + d);
+            const auto gv = cplx::internal::cplx_io<Z>::load(go_row + d);
+            const float hr = static_cast<float>(xv.re) * inv;
+            const float hi = static_cast<float>(xv.im) * inv;
+            const float gr = static_cast<float>(gv.re);
+            const float gi = static_cast<float>(gv.im);
+            float ur = gr, ui = gi;
+            if (gamma != nullptr) {
+                if constexpr (ComplexGamma) {
+                    const auto gmv = cplx::internal::cplx_io<GammaT>::load(gamma + d);
+                    const float gmr = static_cast<float>(gmv.re);
+                    const float gmi = static_cast<float>(gmv.im);
+                    ur = gmr * gr + gmi * gi;
+                    ui = gmr * gi - gmi * gr;
+                } else {
+                    const float gmr = cplx::internal::storage_io<GammaT>::load(gamma + d);
+                    ur = gmr * gr;
+                    ui = gmr * gi;
+                }
+            }
+            reg_hr[k] = hr; reg_hi[k] = hi;
+            reg_ur[k] = ur; reg_ui[k] = ui;
+            sum_alpha += ur * hr + ui * hi;
+        }
+    }
+
+    const float mean_alpha = warp_allreduce_sum_f32(sum_alpha) / static_cast<float>(D);
+    #pragma unroll
+    for (int k = 0; k < 4; ++k) {
+        const int64_t d = lane + k * 32;
+        if (d < D) {
+            const float dxr = inv * (reg_ur[k] - mean_alpha * reg_hr[k]);
+            const float dxi = inv * (reg_ui[k] - mean_alpha * reg_hi[k]);
             cplx::internal::cplx_io<Z>::store(gx_row + d, cplx::cfloat(dxr, dxi));
         }
     }
@@ -1450,10 +1580,28 @@ CPLX_API int32_t cplx_rmsnorm_fwd(const cplx_tensor_desc_t* x,
         }
     }
     if (M == 0 || D == 0) return 0;
+    cplx::internal::ScopedCudaDevice dev_guard(x->device_id);
     const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
     return dispatch_norm_scan_dtype(x->dtype, [&](auto ztag) {
         using Z = decltype(ztag);
-        if (gamma == nullptr || gamma->dtype == CPLX_DTYPE_F32) {
+        if (D <= 128) {
+            const unsigned int blocks = static_cast<unsigned int>((M + 7) / 8);
+            if (gamma == nullptr || gamma->dtype == CPLX_DTYPE_F32) {
+                complex_rmsnorm_fwd_warp_kernel<Z, float, false><<<blocks, 256, 0, stream>>>(
+                    reinterpret_cast<const Z*>(x->data),
+                    gamma ? reinterpret_cast<const float*>(gamma->data) : nullptr,
+                    reinterpret_cast<Z*>(out->data),
+                    inv_rms_out ? reinterpret_cast<float*>(inv_rms_out->data) : nullptr,
+                    M, D, eps);
+            } else {
+                complex_rmsnorm_fwd_warp_kernel<Z, Z, true><<<blocks, 256, 0, stream>>>(
+                    reinterpret_cast<const Z*>(x->data),
+                    reinterpret_cast<const Z*>(gamma->data),
+                    reinterpret_cast<Z*>(out->data),
+                    inv_rms_out ? reinterpret_cast<float*>(inv_rms_out->data) : nullptr,
+                    M, D, eps);
+            }
+        } else if (gamma == nullptr || gamma->dtype == CPLX_DTYPE_F32) {
             complex_rmsnorm_fwd_kernel<Z, float, false, 256><<<static_cast<unsigned int>(M), 256, 0, stream>>>(
                 reinterpret_cast<const Z*>(x->data),
                 gamma ? reinterpret_cast<const float*>(gamma->data) : nullptr,
@@ -1524,9 +1672,27 @@ CPLX_API int32_t cplx_rmsnorm_bwd(const cplx_tensor_desc_t* grad_out,
         cudaMemsetAsync(tmp_gg, 0, fcount * sizeof(float), stream);
     }
 
+    cplx::internal::ScopedCudaDevice dev_guard(x->device_id);
     const int32_t rc = dispatch_norm_scan_dtype(x->dtype, [&](auto ztag) {
         using Z = decltype(ztag);
-        if (!complex_gamma) {
+        if (D <= 128) {
+            const unsigned int blocks = static_cast<unsigned int>((M + 7) / 8);
+            if (!complex_gamma) {
+                complex_rmsnorm_bwd_dx_warp_kernel<Z, float, false><<<blocks, 256, 0, stream>>>(
+                    reinterpret_cast<const Z*>(grad_out->data),
+                    reinterpret_cast<const Z*>(x->data),
+                    reinterpret_cast<const float*>(inv_rms->data),
+                    gamma ? reinterpret_cast<const float*>(gamma->data) : nullptr,
+                    reinterpret_cast<Z*>(grad_x->data), M, D);
+            } else {
+                complex_rmsnorm_bwd_dx_warp_kernel<Z, Z, true><<<blocks, 256, 0, stream>>>(
+                    reinterpret_cast<const Z*>(grad_out->data),
+                    reinterpret_cast<const Z*>(x->data),
+                    reinterpret_cast<const float*>(inv_rms->data),
+                    reinterpret_cast<const Z*>(gamma->data),
+                    reinterpret_cast<Z*>(grad_x->data), M, D);
+            }
+        } else if (!complex_gamma) {
             complex_rmsnorm_bwd_dx_kernel<Z, float, false, 256><<<static_cast<unsigned int>(M), 256, 0, stream>>>(
                 reinterpret_cast<const Z*>(grad_out->data),
                 reinterpret_cast<const Z*>(x->data),
@@ -1799,6 +1965,590 @@ CPLX_API int32_t cplx_diag_scan_bwd(const cplx_tensor_desc_t* a,
         }
         const cudaError_t err = cudaGetLastError();
         return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "diag_scan_bwd");
+    });
+}
+
+}  // extern "C"
+
+// =========================================================================
+// Fused Selective Complex Wave SSM Scan (Gates + Polar + Norm-Scale + Scan)
+// =========================================================================
+
+namespace {
+
+__device__ __forceinline__ float fast_sigmoid_f32(float x) {
+    return 1.0f / (1.0f + expf(-x));
+}
+
+template <typename Z>
+__global__ void selective_scan_fwd_coalesced_kernel(
+    const float* __restrict__ r_raw,
+    const float* __restrict__ dtheta_raw,
+    const float* __restrict__ i_raw,
+    const float* __restrict__ base_omega,
+    const Z* __restrict__ v_in,
+    const Z* __restrict__ h0_opt,
+    Z* __restrict__ out_h,
+    int64_t B,
+    int64_t T,
+    int64_t D,
+    float r_min,
+    float r_span,
+    float theta_scale) {
+    const int64_t lane = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (lane >= B * D) return;
+    const int64_t b = lane / D;
+    const int64_t d = lane - b * D;
+    const int64_t base = b * T * D + d;
+    const float omega0 = base_omega[d];
+
+    float hr = 0.0f, hi = 0.0f;
+    if (h0_opt != nullptr) {
+        const auto h0v = cplx::internal::cplx_io<Z>::load(h0_opt + lane);
+        hr = static_cast<float>(h0v.re);
+        hi = static_cast<float>(h0v.im);
+    }
+
+    for (int64_t t = 0; t < T; ++t) {
+        const int64_t idx = base + t * D;
+        const float sr = fast_sigmoid_f32(r_raw[idx]);
+        const float r = r_min + r_span * sr;
+        const float th = omega0 + theta_scale * tanhf(dtheta_raw[idx]);
+        float sn = 0.0f, cs = 1.0f;
+        sincosf(th, &sn, &cs);
+        const float ar = r * cs;
+        const float ai = r * sn;
+        const float it = fast_sigmoid_f32(i_raw[idx]);
+        const float nt = sqrtf(fmaxf(1.0f - r * r, 1e-4f));
+        const float scale = nt * it;
+
+        const auto vv = cplx::internal::cplx_io<Z>::load(v_in + idx);
+        const float ur = static_cast<float>(vv.re) * scale;
+        const float ui = static_cast<float>(vv.im) * scale;
+
+        const float nr = ar * hr - ai * hi + ur;
+        const float ni = ar * hi + ai * hr + ui;
+        hr = nr;
+        hi = ni;
+        cplx::internal::cplx_io<Z>::store(out_h + idx, cplx::cfloat(hr, hi));
+    }
+}
+
+template <typename Z, int kThreads = 256>
+__global__ void selective_scan_fwd_block_kernel(
+    const float* __restrict__ r_raw,
+    const float* __restrict__ dtheta_raw,
+    const float* __restrict__ i_raw,
+    const float* __restrict__ base_omega,
+    const Z* __restrict__ v_in,
+    const Z* __restrict__ h0_opt,
+    Z* __restrict__ out_h,
+    int64_t B,
+    int64_t T,
+    int64_t D,
+    float r_min,
+    float r_span,
+    float theta_scale) {
+    using BlockScan = cub::BlockScan<AffinePair, kThreads>;
+    __shared__ typename BlockScan::TempStorage temp_storage;
+    __shared__ float s_hr, s_hi;
+
+    const int64_t lane = blockIdx.x;
+    if (lane >= B * D) return;
+    const int64_t b = lane / D;
+    const int64_t d = lane - b * D;
+    const int64_t base = b * T * D + d;
+    const float omega0 = base_omega[d];
+
+    if (threadIdx.x == 0) {
+        if (h0_opt != nullptr) {
+            const auto h0v = cplx::internal::cplx_io<Z>::load(h0_opt + lane);
+            s_hr = static_cast<float>(h0v.re);
+            s_hi = static_cast<float>(h0v.im);
+        } else {
+            s_hr = 0.0f;
+            s_hi = 0.0f;
+        }
+    }
+    __syncthreads();
+
+    for (int64_t t0 = 0; t0 < T; t0 += kThreads) {
+        const int64_t t = t0 + threadIdx.x;
+        AffinePair item{1.0f, 0.0f, 0.0f, 0.0f};
+        if (t < T) {
+            const int64_t idx = base + t * D;
+            const float sr = fast_sigmoid_f32(r_raw[idx]);
+            const float r = r_min + r_span * sr;
+            const float th = omega0 + theta_scale * tanhf(dtheta_raw[idx]);
+            float sn = 0.0f, cs = 1.0f;
+            sincosf(th, &sn, &cs);
+            const float it = fast_sigmoid_f32(i_raw[idx]);
+            const float scale = sqrtf(fmaxf(1.0f - r * r, 1e-4f)) * it;
+            const auto vv = cplx::internal::cplx_io<Z>::load(v_in + idx);
+            item = AffinePair{r * cs, r * sn, static_cast<float>(vv.re) * scale, static_cast<float>(vv.im) * scale};
+        }
+
+        AffinePair scanned{};
+        BlockScan(temp_storage).InclusiveScan(item, scanned, AffineCompose{});
+        __syncthreads();
+
+        const float prev_hr = s_hr;
+        const float prev_hi = s_hi;
+        if (t < T) {
+            const float nr = (scanned.ar * prev_hr - scanned.ai * prev_hi) + scanned.ur;
+            const float ni = (scanned.ar * prev_hi + scanned.ai * prev_hr) + scanned.ui;
+            cplx::internal::cplx_io<Z>::store(out_h + base + t * D, cplx::cfloat(nr, ni));
+        }
+        __syncthreads();
+        if (threadIdx.x == kThreads - 1) {
+            s_hr = (scanned.ar * prev_hr - scanned.ai * prev_hi) + scanned.ur;
+            s_hi = (scanned.ar * prev_hi + scanned.ai * prev_hr) + scanned.ui;
+        }
+        __syncthreads();
+    }
+}
+
+template <typename Z>
+__global__ void selective_scan_bwd_coalesced_kernel(
+    const float* __restrict__ r_raw,
+    const float* __restrict__ dtheta_raw,
+    const float* __restrict__ i_raw,
+    const float* __restrict__ base_omega,
+    const Z* __restrict__ v_in,
+    const Z* __restrict__ h_fwd,
+    const Z* __restrict__ h0_opt,
+    const Z* __restrict__ grad_h,
+    float* __restrict__ grad_r_raw,
+    float* __restrict__ grad_dtheta_raw,
+    float* __restrict__ grad_i_raw,
+    float* __restrict__ grad_base_omega,
+    Z* __restrict__ grad_v_in,
+    Z* __restrict__ grad_h0_opt,
+    int64_t B,
+    int64_t T,
+    int64_t D,
+    float r_min,
+    float r_span,
+    float theta_scale) {
+    const int64_t lane = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (lane >= B * D) return;
+    const int64_t b = lane / D;
+    const int64_t d = lane - b * D;
+    const int64_t base = b * T * D + d;
+    const float omega0 = base_omega[d];
+
+    float cur_gr = 0.0f, cur_gi = 0.0f;
+    float domega_acc = 0.0f;
+
+    for (int64_t t = T - 1; t >= 0; --t) {
+        const int64_t idx = base + t * D;
+        const auto ghv = cplx::internal::cplx_io<Z>::load(grad_h + idx);
+        cur_gr += static_cast<float>(ghv.re);
+        cur_gi += static_cast<float>(ghv.im);
+
+        const float sr = fast_sigmoid_f32(r_raw[idx]);
+        const float r = r_min + r_span * sr;
+        const float tt = tanhf(dtheta_raw[idx]);
+        const float th = omega0 + theta_scale * tt;
+        float sn = 0.0f, cs = 1.0f;
+        sincosf(th, &sn, &cs);
+        const float ar = r * cs;
+        const float ai = r * sn;
+
+        const float it = fast_sigmoid_f32(i_raw[idx]);
+        const float q_raw = 1.0f - r * r;
+        const float nt = sqrtf(fmaxf(q_raw, 1e-4f));
+        const float scale = nt * it;
+
+        // grad_v_in[t] = scale * g_t
+        cplx::internal::cplx_io<Z>::store(grad_v_in + idx, cplx::cfloat(scale * cur_gr, scale * cur_gi));
+
+        const auto vv = cplx::internal::cplx_io<Z>::load(v_in + idx);
+        const float vr = static_cast<float>(vv.re);
+        const float vi = static_cast<float>(vv.im);
+        const float d_scale = cur_gr * vr + cur_gi * vi;
+
+        grad_i_raw[idx] = d_scale * nt * it * (1.0f - it);
+
+        float hpr = 0.0f, hpi = 0.0f;
+        if (t > 0) {
+            const auto hpv = cplx::internal::cplx_io<Z>::load(h_fwd + base + (t - 1) * D);
+            hpr = static_cast<float>(hpv.re);
+            hpi = static_cast<float>(hpv.im);
+        } else if (h0_opt != nullptr) {
+            const auto h0v = cplx::internal::cplx_io<Z>::load(h0_opt + lane);
+            hpr = static_cast<float>(h0v.re);
+            hpi = static_cast<float>(h0v.im);
+        }
+
+        // g_a = g_t * conj(h_{t-1})
+        const float gar = cur_gr * hpr + cur_gi * hpi;
+        const float gai = cur_gi * hpr - cur_gr * hpi;
+
+        const float dr_a = gar * cs + gai * sn;
+        const float dtheta = r * (-gar * sn + gai * cs);
+        const float dr_u = (q_raw > 1e-4f) ? (d_scale * it * (-r / nt)) : 0.0f;
+
+        grad_r_raw[idx] = (dr_a + dr_u) * r_span * sr * (1.0f - sr);
+        grad_dtheta_raw[idx] = dtheta * theta_scale * (1.0f - tt * tt);
+        domega_acc += dtheta;
+
+        // Propagate conj(a_t) * g_t to step t - 1
+        const float next_gr = ar * cur_gr + ai * cur_gi;
+        const float next_gi = ar * cur_gi - ai * cur_gr;
+        cur_gr = next_gr;
+        cur_gi = next_gi;
+    }
+
+    if (grad_h0_opt != nullptr) {
+        cplx::internal::cplx_io<Z>::store(grad_h0_opt + lane, cplx::cfloat(cur_gr, cur_gi));
+    }
+    if (grad_base_omega != nullptr) {
+        atomicAdd(grad_base_omega + d, domega_acc);
+    }
+}
+
+template <typename Z, int kThreads = 256>
+__global__ void selective_scan_bwd_block_kernel(
+    const float* __restrict__ r_raw,
+    const float* __restrict__ dtheta_raw,
+    const float* __restrict__ i_raw,
+    const float* __restrict__ base_omega,
+    const Z* __restrict__ v_in,
+    const Z* __restrict__ h_fwd,
+    const Z* __restrict__ h0_opt,
+    const Z* __restrict__ grad_h,
+    float* __restrict__ grad_r_raw,
+    float* __restrict__ grad_dtheta_raw,
+    float* __restrict__ grad_i_raw,
+    float* __restrict__ grad_base_omega,
+    Z* __restrict__ grad_v_in,
+    Z* __restrict__ grad_h0_opt,
+    int64_t B,
+    int64_t T,
+    int64_t D,
+    float r_min,
+    float r_span,
+    float theta_scale) {
+    constexpr int kWarps = kThreads / 32;
+    using BlockScan = cub::BlockScan<AffinePair, kThreads>;
+    __shared__ typename BlockScan::TempStorage temp_storage;
+    __shared__ float s_dr, s_di;
+    __shared__ float s_omega_red[kWarps];
+
+    const int64_t lane = blockIdx.x;
+    if (lane >= B * D) return;
+    const int64_t b = lane / D;
+    const int64_t d = lane - b * D;
+    const int64_t base = b * T * D + d;
+    const float omega0 = base_omega[d];
+
+    if (threadIdx.x == 0) {
+        s_dr = 0.0f;
+        s_di = 0.0f;
+    }
+    __syncthreads();
+
+    float domega_acc = 0.0f;
+
+    for (int64_t rt0 = 0; rt0 < T; rt0 += kThreads) {
+        const int64_t rt = rt0 + threadIdx.x;
+        const int64_t t = T - 1 - rt;
+        AffinePair item{1.0f, 0.0f, 0.0f, 0.0f};
+        if (rt < T) {
+            const auto ghv = cplx::internal::cplx_io<Z>::load(grad_h + base + t * D);
+            if (rt == 0) {
+                item = AffinePair{0.0f, 0.0f, static_cast<float>(ghv.re), static_cast<float>(ghv.im)};
+            } else {
+                const int64_t nidx = base + (t + 1) * D;
+                const float r_next = r_min + r_span * fast_sigmoid_f32(r_raw[nidx]);
+                const float th_next = omega0 + theta_scale * tanhf(dtheta_raw[nidx]);
+                float sn_n = 0.0f, cs_n = 1.0f;
+                sincosf(th_next, &sn_n, &cs_n);
+                // conj(a_{t+1})
+                item = AffinePair{r_next * cs_n, -r_next * sn_n,
+                                  static_cast<float>(ghv.re), static_cast<float>(ghv.im)};
+            }
+        }
+
+        AffinePair scanned{};
+        BlockScan(temp_storage).InclusiveScan(item, scanned, AffineCompose{});
+        __syncthreads();
+
+        const float prev_dr = s_dr;
+        const float prev_di = s_di;
+        if (rt < T) {
+            const float cur_dr = (scanned.ar * prev_dr - scanned.ai * prev_di) + scanned.ur;
+            const float cur_di = (scanned.ar * prev_di + scanned.ai * prev_dr) + scanned.ui;
+            const int64_t idx = base + t * D;
+
+            const float sr = fast_sigmoid_f32(r_raw[idx]);
+            const float r = r_min + r_span * sr;
+            const float tt = tanhf(dtheta_raw[idx]);
+            const float th = omega0 + theta_scale * tt;
+            float sn = 0.0f, cs = 1.0f;
+            sincosf(th, &sn, &cs);
+            const float it = fast_sigmoid_f32(i_raw[idx]);
+            const float q_raw = 1.0f - r * r;
+            const float nt = sqrtf(fmaxf(q_raw, 1e-4f));
+            const float scale = nt * it;
+
+            cplx::internal::cplx_io<Z>::store(grad_v_in + idx, cplx::cfloat(scale * cur_dr, scale * cur_di));
+
+            const auto vv = cplx::internal::cplx_io<Z>::load(v_in + idx);
+            const float d_scale = cur_dr * static_cast<float>(vv.re) + cur_di * static_cast<float>(vv.im);
+            grad_i_raw[idx] = d_scale * nt * it * (1.0f - it);
+
+            float hpr = 0.0f, hpi = 0.0f;
+            if (t > 0) {
+                const auto hpv = cplx::internal::cplx_io<Z>::load(h_fwd + base + (t - 1) * D);
+                hpr = static_cast<float>(hpv.re);
+                hpi = static_cast<float>(hpv.im);
+            } else if (h0_opt != nullptr) {
+                const auto h0v = cplx::internal::cplx_io<Z>::load(h0_opt + lane);
+                hpr = static_cast<float>(h0v.re);
+                hpi = static_cast<float>(h0v.im);
+            }
+
+            const float gar = cur_dr * hpr + cur_di * hpi;
+            const float gai = cur_di * hpr - cur_dr * hpi;
+            const float dr_a = gar * cs + gai * sn;
+            const float dtheta = r * (-gar * sn + gai * cs);
+            const float dr_u = (q_raw > 1e-4f) ? (d_scale * it * (-r / nt)) : 0.0f;
+
+            grad_r_raw[idx] = (dr_a + dr_u) * r_span * sr * (1.0f - sr);
+            grad_dtheta_raw[idx] = dtheta * theta_scale * (1.0f - tt * tt);
+            domega_acc += dtheta;
+
+            if (t == 0 && grad_h0_opt != nullptr) {
+                const float a0r = r * cs, a0i = r * sn;
+                cplx::internal::cplx_io<Z>::store(
+                    grad_h0_opt + lane,
+                    cplx::cfloat(a0r * cur_dr + a0i * cur_di, a0r * cur_di - a0i * cur_dr));
+            }
+        }
+        __syncthreads();
+        if (threadIdx.x == kThreads - 1) {
+            s_dr = (scanned.ar * prev_dr - scanned.ai * prev_di) + scanned.ur;
+            s_di = (scanned.ar * prev_di + scanned.ai * prev_dr) + scanned.ui;
+        }
+        __syncthreads();
+    }
+
+    if (grad_base_omega != nullptr) {
+        const float tot = block_sum_f32<kWarps>(domega_acc, s_omega_red);
+        if (threadIdx.x == 0) {
+            atomicAdd(grad_base_omega + d, tot);
+        }
+    }
+}
+
+}  // namespace
+
+extern "C" {
+
+CPLX_API int32_t cplx_selective_scan_fwd(const cplx_tensor_desc_t* r_raw,
+                                         const cplx_tensor_desc_t* dtheta_raw,
+                                         const cplx_tensor_desc_t* i_raw,
+                                         const cplx_tensor_desc_t* base_omega,
+                                         const cplx_tensor_desc_t* v_in,
+                                         const cplx_tensor_desc_t* h0,
+                                         const cplx_tensor_desc_t* out_h,
+                                         float r_min,
+                                         float r_max,
+                                         float theta_scale,
+                                         void* stream_ptr) {
+    int64_t nr = 0, ndt = 0, ni = 0, nbo = 0, nv = 0, no = 0;
+    if (!cplx::internal::validate_contiguous_tensor(r_raw, "r_raw", nr) ||
+        !cplx::internal::validate_contiguous_tensor(dtheta_raw, "dtheta_raw", ndt) ||
+        !cplx::internal::validate_contiguous_tensor(i_raw, "i_raw", ni) ||
+        !cplx::internal::validate_contiguous_tensor(base_omega, "base_omega", nbo) ||
+        !cplx::internal::validate_contiguous_tensor(v_in, "v_in", nv) ||
+        !cplx::internal::validate_contiguous_tensor(out_h, "out_h", no)) {
+        return -1;
+    }
+    if (v_in->ndim < 2 || r_raw->dtype != CPLX_DTYPE_F32 || dtheta_raw->dtype != CPLX_DTYPE_F32 ||
+        i_raw->dtype != CPLX_DTYPE_F32 || base_omega->dtype != CPLX_DTYPE_F32 ||
+        !cplx::internal::is_complex_dtype(v_in->dtype) || v_in->dtype != out_h->dtype ||
+        !cplx::internal::same_shape(v_in, r_raw) || !cplx::internal::same_shape(v_in, dtheta_raw) ||
+        !cplx::internal::same_shape(v_in, i_raw) || !cplx::internal::same_shape(v_in, out_h)) {
+        return cplx::internal::fail("selective_scan_fwd shape or dtype mismatch");
+    }
+    if (!cplx::internal::same_device(v_in, r_raw) || !cplx::internal::same_device(v_in, dtheta_raw) ||
+        !cplx::internal::same_device(v_in, i_raw) || !cplx::internal::same_device(v_in, base_omega) ||
+        !cplx::internal::same_device(v_in, out_h)) {
+        return cplx::internal::fail("selective_scan_fwd tensors must reside on the same CUDA device");
+    }
+    int64_t B = 1;
+    for (int32_t k = 0; k < v_in->ndim - 2; ++k) B *= v_in->shape[k];
+    const int64_t T = v_in->shape[v_in->ndim - 2];
+    const int64_t D = v_in->shape[v_in->ndim - 1];
+    if (nbo != D) return cplx::internal::fail("selective_scan_fwd base_omega must have D elements");
+    if (h0 != nullptr) {
+        int64_t nh0 = 0;
+        if (!cplx::internal::validate_contiguous_tensor(h0, "h0", nh0) ||
+            h0->dtype != v_in->dtype || nh0 != B * D || !cplx::internal::same_device(v_in, h0)) {
+            return cplx::internal::fail("selective_scan_fwd h0 mismatch");
+        }
+    }
+    if (B == 0 || T == 0 || D == 0) return 0;
+
+    cplx::internal::ScopedCudaDevice dev_guard(v_in->device_id);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const float r_span = r_max - r_min;
+    const int64_t BD = B * D;
+
+    return dispatch_norm_scan_dtype(v_in->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (BD >= 1024 && T < 256) {
+            selective_scan_fwd_coalesced_kernel<Z><<<grid_for(BD, 64), 64, 0, stream>>>(
+                reinterpret_cast<const float*>(r_raw->data),
+                reinterpret_cast<const float*>(dtheta_raw->data),
+                reinterpret_cast<const float*>(i_raw->data),
+                reinterpret_cast<const float*>(base_omega->data),
+                reinterpret_cast<const Z*>(v_in->data),
+                h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                reinterpret_cast<Z*>(out_h->data),
+                B, T, D, r_min, r_span, theta_scale);
+        } else {
+            selective_scan_fwd_block_kernel<Z, 256><<<static_cast<unsigned int>(BD), 256, 0, stream>>>(
+                reinterpret_cast<const float*>(r_raw->data),
+                reinterpret_cast<const float*>(dtheta_raw->data),
+                reinterpret_cast<const float*>(i_raw->data),
+                reinterpret_cast<const float*>(base_omega->data),
+                reinterpret_cast<const Z*>(v_in->data),
+                h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                reinterpret_cast<Z*>(out_h->data),
+                B, T, D, r_min, r_span, theta_scale);
+        }
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "selective_scan_fwd");
+    });
+}
+
+CPLX_API int32_t cplx_selective_scan_bwd(const cplx_tensor_desc_t* r_raw,
+                                         const cplx_tensor_desc_t* dtheta_raw,
+                                         const cplx_tensor_desc_t* i_raw,
+                                         const cplx_tensor_desc_t* base_omega,
+                                         const cplx_tensor_desc_t* v_in,
+                                         const cplx_tensor_desc_t* h_fwd,
+                                         const cplx_tensor_desc_t* h0,
+                                         const cplx_tensor_desc_t* grad_h,
+                                         const cplx_tensor_desc_t* grad_r_raw,
+                                         const cplx_tensor_desc_t* grad_dtheta_raw,
+                                         const cplx_tensor_desc_t* grad_i_raw,
+                                         const cplx_tensor_desc_t* grad_base_omega,
+                                         const cplx_tensor_desc_t* grad_v_in,
+                                         const cplx_tensor_desc_t* grad_h0,
+                                         float r_min,
+                                         float r_max,
+                                         float theta_scale,
+                                         void* stream_ptr) {
+    int64_t nr = 0, ndt = 0, ni = 0, nbo = 0, nv = 0, nh = 0, ngh = 0;
+    int64_t ngr = 0, ngdt = 0, ngi = 0, ngv = 0;
+    if (!cplx::internal::validate_contiguous_tensor(r_raw, "r_raw", nr) ||
+        !cplx::internal::validate_contiguous_tensor(dtheta_raw, "dtheta_raw", ndt) ||
+        !cplx::internal::validate_contiguous_tensor(i_raw, "i_raw", ni) ||
+        !cplx::internal::validate_contiguous_tensor(base_omega, "base_omega", nbo) ||
+        !cplx::internal::validate_contiguous_tensor(v_in, "v_in", nv) ||
+        !cplx::internal::validate_contiguous_tensor(h_fwd, "h_fwd", nh) ||
+        !cplx::internal::validate_contiguous_tensor(grad_h, "grad_h", ngh) ||
+        !cplx::internal::validate_contiguous_tensor(grad_r_raw, "grad_r_raw", ngr) ||
+        !cplx::internal::validate_contiguous_tensor(grad_dtheta_raw, "grad_dtheta_raw", ngdt) ||
+        !cplx::internal::validate_contiguous_tensor(grad_i_raw, "grad_i_raw", ngi) ||
+        !cplx::internal::validate_contiguous_tensor(grad_v_in, "grad_v_in", ngv)) {
+        return -1;
+    }
+    if (v_in->ndim < 2 || r_raw->dtype != CPLX_DTYPE_F32 || dtheta_raw->dtype != CPLX_DTYPE_F32 ||
+        i_raw->dtype != CPLX_DTYPE_F32 || base_omega->dtype != CPLX_DTYPE_F32 ||
+        grad_r_raw->dtype != CPLX_DTYPE_F32 || grad_dtheta_raw->dtype != CPLX_DTYPE_F32 ||
+        grad_i_raw->dtype != CPLX_DTYPE_F32 ||
+        !cplx::internal::is_complex_dtype(v_in->dtype) || v_in->dtype != h_fwd->dtype ||
+        v_in->dtype != grad_h->dtype || v_in->dtype != grad_v_in->dtype ||
+        !cplx::internal::same_shape(v_in, r_raw) || !cplx::internal::same_shape(v_in, dtheta_raw) ||
+        !cplx::internal::same_shape(v_in, i_raw) || !cplx::internal::same_shape(v_in, h_fwd) ||
+        !cplx::internal::same_shape(v_in, grad_h) || !cplx::internal::same_shape(v_in, grad_r_raw) ||
+        !cplx::internal::same_shape(v_in, grad_dtheta_raw) || !cplx::internal::same_shape(v_in, grad_i_raw) ||
+        !cplx::internal::same_shape(v_in, grad_v_in)) {
+        return cplx::internal::fail("selective_scan_bwd shape or dtype mismatch");
+    }
+    int64_t B = 1;
+    for (int32_t k = 0; k < v_in->ndim - 2; ++k) B *= v_in->shape[k];
+    const int64_t T = v_in->shape[v_in->ndim - 2];
+    const int64_t D = v_in->shape[v_in->ndim - 1];
+    if (nbo != D) return cplx::internal::fail("selective_scan_bwd base_omega mismatch");
+    if (h0 != nullptr) {
+        int64_t nh0 = 0;
+        if (!cplx::internal::validate_contiguous_tensor(h0, "h0", nh0) ||
+            h0->dtype != v_in->dtype || nh0 != B * D) {
+            return cplx::internal::fail("selective_scan_bwd h0 mismatch");
+        }
+    }
+    if (grad_base_omega != nullptr) {
+        int64_t ngbo = 0;
+        if (!cplx::internal::validate_contiguous_tensor(grad_base_omega, "grad_base_omega", ngbo) ||
+            grad_base_omega->dtype != CPLX_DTYPE_F32 || ngbo != D) {
+            return cplx::internal::fail("selective_scan_bwd grad_base_omega mismatch");
+        }
+    }
+    if (grad_h0 != nullptr) {
+        int64_t ngh0 = 0;
+        if (!cplx::internal::validate_contiguous_tensor(grad_h0, "grad_h0", ngh0) ||
+            grad_h0->dtype != v_in->dtype || ngh0 != B * D) {
+            return cplx::internal::fail("selective_scan_bwd grad_h0 mismatch");
+        }
+    }
+    if (B == 0 || T == 0 || D == 0) return 0;
+
+    cplx::internal::ScopedCudaDevice dev_guard(v_in->device_id);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    if (grad_base_omega != nullptr) {
+        const cudaError_t merr = cudaMemsetAsync(grad_base_omega->data, 0, static_cast<size_t>(D) * sizeof(float), stream);
+        if (merr != cudaSuccess) return cplx::internal::fail_cuda(merr, "selective_scan_bwd memset");
+    }
+
+    const float r_span = r_max - r_min;
+    const int64_t BD = B * D;
+
+    return dispatch_norm_scan_dtype(v_in->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (BD >= 1024 && T < 256) {
+            selective_scan_bwd_coalesced_kernel<Z><<<grid_for(BD, 64), 64, 0, stream>>>(
+                reinterpret_cast<const float*>(r_raw->data),
+                reinterpret_cast<const float*>(dtheta_raw->data),
+                reinterpret_cast<const float*>(i_raw->data),
+                reinterpret_cast<const float*>(base_omega->data),
+                reinterpret_cast<const Z*>(v_in->data),
+                reinterpret_cast<const Z*>(h_fwd->data),
+                h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                reinterpret_cast<const Z*>(grad_h->data),
+                reinterpret_cast<float*>(grad_r_raw->data),
+                reinterpret_cast<float*>(grad_dtheta_raw->data),
+                reinterpret_cast<float*>(grad_i_raw->data),
+                grad_base_omega ? reinterpret_cast<float*>(grad_base_omega->data) : nullptr,
+                reinterpret_cast<Z*>(grad_v_in->data),
+                grad_h0 ? reinterpret_cast<Z*>(grad_h0->data) : nullptr,
+                B, T, D, r_min, r_span, theta_scale);
+        } else {
+            selective_scan_bwd_block_kernel<Z, 256><<<static_cast<unsigned int>(BD), 256, 0, stream>>>(
+                reinterpret_cast<const float*>(r_raw->data),
+                reinterpret_cast<const float*>(dtheta_raw->data),
+                reinterpret_cast<const float*>(i_raw->data),
+                reinterpret_cast<const float*>(base_omega->data),
+                reinterpret_cast<const Z*>(v_in->data),
+                reinterpret_cast<const Z*>(h_fwd->data),
+                h0 ? reinterpret_cast<const Z*>(h0->data) : nullptr,
+                reinterpret_cast<const Z*>(grad_h->data),
+                reinterpret_cast<float*>(grad_r_raw->data),
+                reinterpret_cast<float*>(grad_dtheta_raw->data),
+                reinterpret_cast<float*>(grad_i_raw->data),
+                grad_base_omega ? reinterpret_cast<float*>(grad_base_omega->data) : nullptr,
+                reinterpret_cast<Z*>(grad_v_in->data),
+                grad_h0 ? reinterpret_cast<Z*>(grad_h0->data) : nullptr,
+                B, T, D, r_min, r_span, theta_scale);
+        }
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "selective_scan_bwd");
     });
 }
 

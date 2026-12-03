@@ -1,0 +1,81 @@
+{
+  "meta": {
+    "utc": "2026-12-03T05:49:06.404653+00:00",
+    "gpu": "NVIDIA GeForce RTX 3060",
+    "torch": "2.15.0+cu132",
+    "cplx_torch": "0.5.0",
+    "native": true,
+    "seed": 20261203,
+    "metric": "median_cuda_event_ms",
+    "reps": 30
+  },
+  "workloads": {
+    "wikitext2_B32_L128": {
+      "gru_torch_adamw": {
+        "e2e_ms": 21.483,
+        "opt_ms": 0.133
+      },
+      "cplx_wave_eager_adamw_v04_opt": {
+        "e2e_ms": 64.924,
+        "opt_ms": 25.715
+      },
+      "cplx_wave_dropin_v05": {
+        "e2e_ms": 37.98,
+        "opt_ms": 1.211
+      },
+      "cplx_wave_fused_scan_v05": {
+        "e2e_ms": 35.367,
+        "opt_ms": 1.258
+      },
+      "cplx_wave_fused_scan_no_akorn_v05": {
+        "e2e_ms": 23.555,
+        "opt_ms": 1.132
+      }
+    },
+    "text8_B24_L256": {
+      "gru_torch_adamw": {
+        "e2e_ms": 35.605,
+        "opt_ms": 0.339
+      },
+      "cplx_wave_eager_adamw_v04_opt": {
+        "e2e_ms": 70.884,
+        "opt_ms": 26.289
+      },
+      "cplx_wave_dropin_v05": {
+        "e2e_ms": 187.023,
+        "opt_ms": 0.09
+      },
+      "cplx_wave_fused_scan_v05": {
+        "e2e_ms": 216.081,
+        "opt_ms": 0.09
+      },
+      "cplx_wave_fused_scan_no_akorn_v05": {
+        "e2e_ms": 27.398,
+        "opt_ms": 1.062
+      }
+    }
+  },
+  "micro_ops": {
+    "complex_adamw_eager_v04_ms": 25.715,
+    "complex_adamw_fused_v05_ms": 1.211,
+    "complex_adamw_speedup": 21.23,
+    "depthwise_conv1d_pytorch_fconv1d_ms": 1.783,
+    "depthwise_conv1d_cplx_v05_ms": 0.1649,
+    "depthwise_conv1d_speedup": 10.81,
+    "selective_scan": {
+      "B32_T128_D58": {
+        "eager_ms": 1.9876,
+        "fused_ms": 0.9201,
+        "speedup": 2.16
+      },
+      "B24_T256_D58": {
+        "eager_ms": 1.6379,
+        "fused_ms": 0.3297,
+        "speedup": 4.97
+      }
+    },
+    "swiglu_2_linears_v04_ms": 1.1451,
+    "swiglu_fused_v05_ms": 1.0834,
+    "swiglu_speedup": 1.06
+  }
+}

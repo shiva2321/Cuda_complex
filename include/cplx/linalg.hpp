@@ -30,23 +30,25 @@ namespace detail {
 #if defined(_WIN32)
 using lib_handle_t = HMODULE;
 inline lib_handle_t open_shared(const char* name) noexcept {
-    if (HMODULE h = LoadLibraryA(name)) {
-        return h;
-    }
-    // Fallback: search CUDA_PATH\bin\x64 and CUDA_PATH\bin if not on PATH
+    // Prefer explicit CUDA_PATH locations over unqualified search to prevent CWD DLL planting.
     const char* cuda_path = std::getenv("CUDA_PATH");
     if (cuda_path && cuda_path[0] != '\0') {
         const std::string base(cuda_path);
         const std::string p1 = base + "\\bin\\x64\\" + name;
-        if (HMODULE h = LoadLibraryA(p1.c_str())) {
+        if (HMODULE h = LoadLibraryExA(p1.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
             return h;
         }
         const std::string p2 = base + "\\bin\\" + name;
-        if (HMODULE h = LoadLibraryA(p2.c_str())) {
+        if (HMODULE h = LoadLibraryExA(p2.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH)) {
             return h;
         }
     }
-    return nullptr;
+    // Search trusted default directories (application dir, System32, added DLL dirs) without CWD first.
+    if (HMODULE h = LoadLibraryExA(name, nullptr, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)) {
+        return h;
+    }
+    // Fallback for environments where CUDA lives only on PATH (e.g., conda/venv torch\lib).
+    return LoadLibraryA(name);
 }
 inline void* sym_shared(lib_handle_t h, const char* sym) noexcept {
     return reinterpret_cast<void*>(GetProcAddress(h, sym));
@@ -100,9 +102,7 @@ inline bool ranges_overlap(const void* a, std::size_t a_bytes, const void* b, st
     }
     const auto a0 = reinterpret_cast<std::uintptr_t>(a);
     const auto b0 = reinterpret_cast<std::uintptr_t>(b);
-    const auto a1 = a0 + a_bytes;
-    const auto b1 = b0 + b_bytes;
-    return (a0 < b1) && (b0 < a1);
+    return (a0 < b0) ? ((b0 - a0) < a_bytes) : ((a0 - b0) < b_bytes);
 }
 
 }  // namespace detail

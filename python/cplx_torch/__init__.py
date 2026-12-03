@@ -7,7 +7,7 @@ import importlib.util
 from . import cupy_api as cupy_api
 from ._loader import is_native_available, load_native
 
-__version__ = "0.4.3"
+__version__ = "0.5.0"
 
 __all__ = ["__version__", "is_native_available", "load_native", "cupy_api"]
 
@@ -74,6 +74,7 @@ if importlib.util.find_spec("torch") is not None:
         modrelu,
         ozaki_fp64_matmul,
         rotary,
+        selective_complex_scan,
         split_3m,
         split_gelu,
         split_to_planar,
@@ -189,6 +190,7 @@ if importlib.util.find_spec("torch") is not None:
         "complex_layernorm",
         "complex_rmsnorm",
         "complex_diag_scan",
+        "selective_complex_scan",
         "complex_linear",
         "split_to_planar",
         "combine_4m",

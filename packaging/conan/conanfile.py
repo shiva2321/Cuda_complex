@@ -5,7 +5,7 @@ import os
 
 class CplxConan(ConanFile):
     name = "cplx"
-    version = "0.4.3"
+    version = "0.5.0"
     license = "Apache-2.0"
     url = "https://github.com/shiva2321/Cuda_complex"
     homepage = "https://github.com/shiva2321/Cuda_complex"

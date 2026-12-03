@@ -775,6 +775,95 @@ CPLX_API int32_t cplx_nufft3d_es_spread_smem(
     int32_t tile_w,
     void* stream);
 
+/* Fused Phase-Equivariant ComplexAdamW Optimizer Step (single & multi-tensor batch) */
+CPLX_API int32_t cplx_adamw_step(
+    const cplx_tensor_desc_t* param,      /* [...] complex (chalf/cbf16/cfloat/cdouble) */
+    const cplx_tensor_desc_t* grad,       /* [...] matching complex */
+    const cplx_tensor_desc_t* exp_avg,    /* [..., 2] f32 (2*N elements) */
+    const cplx_tensor_desc_t* exp_avg_sq, /* [...] (pe!=0, N) or [..., 2] (pe==0, 2*N) f32 */
+    float lr,
+    float beta1,
+    float beta2,
+    float eps,
+    float weight_decay,
+    float step_size,
+    float inv_bc2,
+    int32_t phase_equivariant,
+    void* stream);
+
+CPLX_API int32_t cplx_adamw_step_multi(
+    int32_t count,
+    const cplx_tensor_desc_t* const* params,
+    const cplx_tensor_desc_t* const* grads,
+    const cplx_tensor_desc_t* const* exp_avgs,
+    const cplx_tensor_desc_t* const* exp_avg_sqs,
+    float lr,
+    float beta1,
+    float beta2,
+    float eps,
+    float weight_decay,
+    float step_size,
+    float inv_bc2,
+    int32_t phase_equivariant,
+    void* stream);
+
+/* Fused Depthwise Complex 1D Convolution (groups == C_in == C_out) */
+CPLX_API int32_t cplx_depthwise_conv1d_fwd(
+    const cplx_tensor_desc_t* x,      /* [B, C, L_in] complex */
+    const cplx_tensor_desc_t* weight, /* [C, 1, K] complex */
+    const cplx_tensor_desc_t* bias,   /* nullable: [C] complex */
+    const cplx_tensor_desc_t* out,    /* [B, C, L_out] complex */
+    int32_t stride,
+    int32_t padding,
+    int32_t dilation,
+    void* stream);
+
+CPLX_API int32_t cplx_depthwise_conv1d_bwd(
+    const cplx_tensor_desc_t* grad_out, /* [B, C, L_out] complex */
+    const cplx_tensor_desc_t* x,        /* [B, C, L_in] complex */
+    const cplx_tensor_desc_t* weight,   /* [C, 1, K] complex */
+    const cplx_tensor_desc_t* grad_x,   /* nullable: [B, C, L_in] complex */
+    const cplx_tensor_desc_t* grad_w,   /* nullable: [C, 1, K] complex */
+    const cplx_tensor_desc_t* grad_b,   /* nullable: [C] complex */
+    int32_t stride,
+    int32_t padding,
+    int32_t dilation,
+    void* stream);
+
+/* Fused Selective Complex Wave SSM Scan (gates + polar + norm-scale + diagonal scan) */
+CPLX_API int32_t cplx_selective_scan_fwd(
+    const cplx_tensor_desc_t* r_raw,      /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* dtheta_raw, /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* i_raw,      /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* base_omega, /* [D] f32 */
+    const cplx_tensor_desc_t* v_in,       /* [B, T, D] complex */
+    const cplx_tensor_desc_t* h0,         /* nullable: [B, D] complex */
+    const cplx_tensor_desc_t* out_h,      /* [B, T, D] complex */
+    float r_min,
+    float r_max,
+    float theta_scale,
+    void* stream);
+
+CPLX_API int32_t cplx_selective_scan_bwd(
+    const cplx_tensor_desc_t* r_raw,           /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* dtheta_raw,      /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* i_raw,           /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* base_omega,      /* [D] f32 */
+    const cplx_tensor_desc_t* v_in,            /* [B, T, D] complex */
+    const cplx_tensor_desc_t* h_fwd,           /* [B, T, D] complex */
+    const cplx_tensor_desc_t* h0,              /* nullable: [B, D] complex */
+    const cplx_tensor_desc_t* grad_h,          /* [B, T, D] complex */
+    const cplx_tensor_desc_t* grad_r_raw,      /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* grad_dtheta_raw, /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* grad_i_raw,      /* [B, T, D] f32 */
+    const cplx_tensor_desc_t* grad_base_omega, /* nullable: [D] f32 */
+    const cplx_tensor_desc_t* grad_v_in,       /* [B, T, D] complex */
+    const cplx_tensor_desc_t* grad_h0,         /* nullable: [B, D] complex */
+    float r_min,
+    float r_max,
+    float theta_scale,
+    void* stream);
+
 #ifdef __cplusplus
 }
 #endif

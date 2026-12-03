@@ -3,6 +3,7 @@
 #include <cplx/c_api.h>
 #include <cplx/complex.hpp>
 #include <cuda_runtime.h>
+#include <climits>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -64,10 +65,43 @@ inline bool desc_numel(const cplx_tensor_desc_t* d, int64_t& out_numel) noexcept
             out_numel = 0;
             return true;
         }
+        if (d->shape[i] > INT64_MAX / n) {
+            return false;
+        }
         n *= d->shape[i];
     }
     out_numel = n;
     return true;
+}
+
+struct ScopedCudaDevice {
+    int prev_device = -1;
+    bool switched = false;
+
+    explicit ScopedCudaDevice(int32_t target_device) noexcept {
+        if (target_device < 0) return;
+        int cur = -1;
+        if (cudaGetDevice(&cur) == cudaSuccess && cur != target_device) {
+            if (cudaSetDevice(target_device) == cudaSuccess) {
+                prev_device = cur;
+                switched = true;
+            }
+        }
+    }
+
+    ~ScopedCudaDevice() noexcept {
+        if (switched && prev_device >= 0) {
+            cudaSetDevice(prev_device);
+        }
+    }
+
+    ScopedCudaDevice(const ScopedCudaDevice&) = delete;
+    ScopedCudaDevice& operator=(const ScopedCudaDevice&) = delete;
+};
+
+inline bool same_device(const cplx_tensor_desc_t* a, const cplx_tensor_desc_t* b) noexcept {
+    if (!a || !b) return true;
+    return a->device_id == b->device_id;
 }
 
 inline bool desc_is_contiguous(const cplx_tensor_desc_t* d) noexcept {

@@ -560,6 +560,7 @@ __global__ void mod_maxpool2d_bwd_scatter_kernel(const Z* __restrict__ grad_out,
     if (idx >= total_out) return;
     const int64_t nc = idx / HoWo;
     const int32_t pos = indices[idx];
+    if (pos < 0 || static_cast<int64_t>(pos) >= HW) return;
     const auto g = cplx::internal::cplx_io<Z>::load(grad_out + idx);
     const int64_t dst = nc * HW + pos;
     atomicAdd(grad_in_f32 + dst * 2 + 0, static_cast<float>(g.re));
@@ -2227,6 +2228,627 @@ CPLX_API int32_t cplx_ozaki_crt_decode(const cplx_tensor_desc_t* prod_mod,
         out->shape[0], out->shape[1], beta);
     const cudaError_t err = cudaGetLastError();
     return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "ozaki_crt_decode_kernel");
+}
+
+}  // extern "C"
+
+// =========================================================================
+// Fused ComplexAdamW (Single + Multi-Tensor Batched) & Depthwise ComplexConv1d
+// =========================================================================
+
+namespace {
+
+template <typename R>
+__device__ __forceinline__ R warp_sum_t(R v) {
+    for (int offset = 16; offset > 0; offset >>= 1) {
+        v += __shfl_down_sync(0xffffffffu, v, offset);
+    }
+    return v;
+}
+
+template <typename R, int kNumWarps = 8>
+__device__ __forceinline__ R block_sum_t(R v, R* smem) {
+    const int lane = threadIdx.x & 31;
+    const int warp = threadIdx.x >> 5;
+    v = warp_sum_t<R>(v);
+    if (lane == 0) smem[warp] = v;
+    __syncthreads();
+    if (warp == 0) {
+        R wv = (lane < kNumWarps) ? smem[lane] : static_cast<R>(0);
+        wv = warp_sum_t<R>(wv);
+        if (lane == 0) smem[0] = wv;
+    }
+    __syncthreads();
+    const R out = smem[0];
+    __syncthreads();
+    return out;
+}
+
+constexpr int kAdamWBatchMax = 32;
+
+struct AdamWBatchArgs {
+    void* p[kAdamWBatchMax];
+    const void* g[kAdamWBatchMax];
+    float* m[kAdamWBatchMax];
+    float* v[kAdamWBatchMax];
+    int64_t n[kAdamWBatchMax];
+    int32_t count;
+};
+
+template <typename Z, bool PhaseEquivariant>
+__device__ __forceinline__ void adamw_update_elem(
+    Z* __restrict__ p_ptr,
+    const Z* __restrict__ g_ptr,
+    float* __restrict__ m_ptr,
+    float* __restrict__ v_ptr,
+    int64_t i,
+    float decay,
+    bool do_wd,
+    float beta1,
+    float one_m_b1,
+    float beta2,
+    float one_m_b2,
+    float eps,
+    float step_size,
+    float inv_bc2) {
+    const auto pv = cplx::internal::cplx_io<Z>::load(p_ptr + i);
+    const auto gv = cplx::internal::cplx_io<Z>::load(g_ptr + i);
+    using C = typename cplx::internal::cplx_io<Z>::compute_t;
+    using R = typename real_of<C>::type;
+
+    R pr = static_cast<R>(pv.re);
+    R pi = static_cast<R>(pv.im);
+    if (do_wd) {
+        pr *= static_cast<R>(decay);
+        pi *= static_cast<R>(decay);
+    }
+
+    const float gr = static_cast<float>(gv.re);
+    const float gi = static_cast<float>(gv.im);
+
+    float mr = beta1 * m_ptr[i * 2 + 0] + one_m_b1 * gr;
+    float mi = beta1 * m_ptr[i * 2 + 1] + one_m_b1 * gi;
+    m_ptr[i * 2 + 0] = mr;
+    m_ptr[i * 2 + 1] = mi;
+
+    if constexpr (PhaseEquivariant) {
+        const float g_sq = gr * gr + gi * gi;
+        const float v_new = beta2 * v_ptr[i] + one_m_b2 * g_sq;
+        v_ptr[i] = v_new;
+        const float denom = sqrtf(v_new * inv_bc2) + eps;
+        const float scale = step_size / denom;
+        pr -= static_cast<R>(mr * scale);
+        pi -= static_cast<R>(mi * scale);
+    } else {
+        const float vr = beta2 * v_ptr[i * 2 + 0] + one_m_b2 * (gr * gr);
+        const float vi = beta2 * v_ptr[i * 2 + 1] + one_m_b2 * (gi * gi);
+        v_ptr[i * 2 + 0] = vr;
+        v_ptr[i * 2 + 1] = vi;
+        const float dr = sqrtf(vr * inv_bc2) + eps;
+        const float di = sqrtf(vi * inv_bc2) + eps;
+        pr -= static_cast<R>((mr / dr) * step_size);
+        pi -= static_cast<R>((mi / di) * step_size);
+    }
+
+    cplx::internal::cplx_io<Z>::store(p_ptr + i, C(pr, pi));
+}
+
+template <typename Z, bool PhaseEquivariant>
+__global__ void cplx_adamw_single_kernel(
+    Z* __restrict__ p,
+    const Z* __restrict__ g,
+    float* __restrict__ m,
+    float* __restrict__ v,
+    int64_t n,
+    float decay,
+    bool do_wd,
+    float beta1,
+    float one_m_b1,
+    float beta2,
+    float one_m_b2,
+    float eps,
+    float step_size,
+    float inv_bc2) {
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+    for (int64_t i = idx; i < n; i += stride) {
+        adamw_update_elem<Z, PhaseEquivariant>(
+            p, g, m, v, i, decay, do_wd, beta1, one_m_b1, beta2, one_m_b2, eps, step_size, inv_bc2);
+    }
+}
+
+template <typename Z, bool PhaseEquivariant>
+__global__ void cplx_adamw_batch_kernel(
+    AdamWBatchArgs args,
+    float decay,
+    bool do_wd,
+    float beta1,
+    float one_m_b1,
+    float beta2,
+    float one_m_b2,
+    float eps,
+    float step_size,
+    float inv_bc2) {
+    const int k = static_cast<int>(blockIdx.y);
+    if (k >= args.count) return;
+    const int64_t n = args.n[k];
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= n) return;
+    Z* p = reinterpret_cast<Z*>(args.p[k]);
+    const Z* g = reinterpret_cast<const Z*>(args.g[k]);
+    float* m = args.m[k];
+    float* v = args.v[k];
+    const int64_t stride = static_cast<int64_t>(gridDim.x) * blockDim.x;
+    for (int64_t i = idx; i < n; i += stride) {
+        adamw_update_elem<Z, PhaseEquivariant>(
+            p, g, m, v, i, decay, do_wd, beta1, one_m_b1, beta2, one_m_b2, eps, step_size, inv_bc2);
+    }
+}
+
+template <typename Z>
+__global__ void depthwise_conv1d_fwd_kernel(
+    const Z* __restrict__ x,
+    const Z* __restrict__ weight,
+    const Z* __restrict__ bias,
+    Z* __restrict__ out,
+    int64_t B,
+    int64_t C,
+    int64_t L_in,
+    int64_t L_out,
+    int32_t K,
+    int32_t stride,
+    int32_t padding,
+    int32_t dilation) {
+    const int64_t total = B * C * L_out;
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    const int64_t o = idx % L_out;
+    const int64_t bc = idx / L_out;
+    const int64_t c = bc % C;
+
+    using Comp = typename cplx::internal::cplx_io<Z>::compute_t;
+    using R = typename real_of<Comp>::type;
+
+    R acc_r = static_cast<R>(0);
+    R acc_i = static_cast<R>(0);
+    if (bias != nullptr) {
+        const auto bv = cplx::internal::cplx_io<Z>::load(bias + c);
+        acc_r = static_cast<R>(bv.re);
+        acc_i = static_cast<R>(bv.im);
+    }
+
+    const Z* x_bc = x + bc * L_in;
+    const Z* w_c = weight + c * K;
+    const int64_t base_in = o * stride - padding;
+    for (int32_t k = 0; k < K; ++k) {
+        const int64_t in_t = base_in + static_cast<int64_t>(k) * dilation;
+        if (in_t >= 0 && in_t < L_in) {
+            const auto xv = cplx::internal::cplx_io<Z>::load(x_bc + in_t);
+            const auto wv = cplx::internal::cplx_io<Z>::load(w_c + k);
+            const R xr = static_cast<R>(xv.re), xi = static_cast<R>(xv.im);
+            const R wr = static_cast<R>(wv.re), wi = static_cast<R>(wv.im);
+            acc_r += xr * wr - xi * wi;
+            acc_i += xr * wi + xi * wr;
+        }
+    }
+    cplx::internal::cplx_io<Z>::store(out + idx, Comp(acc_r, acc_i));
+}
+
+template <typename Z>
+__global__ void depthwise_conv1d_bwd_dx_kernel(
+    const Z* __restrict__ grad_out,
+    const Z* __restrict__ weight,
+    Z* __restrict__ grad_x,
+    int64_t B,
+    int64_t C,
+    int64_t L_in,
+    int64_t L_out,
+    int32_t K,
+    int32_t stride,
+    int32_t padding,
+    int32_t dilation) {
+    const int64_t total = B * C * L_in;
+    const int64_t idx = static_cast<int64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (idx >= total) return;
+
+    const int64_t t = idx % L_in;
+    const int64_t bc = idx / L_in;
+    const int64_t c = bc % C;
+
+    using Comp = typename cplx::internal::cplx_io<Z>::compute_t;
+    using R = typename real_of<Comp>::type;
+
+    R acc_r = static_cast<R>(0);
+    R acc_i = static_cast<R>(0);
+    const Z* go_bc = grad_out + bc * L_out;
+    const Z* w_c = weight + c * K;
+
+    for (int32_t k = 0; k < K; ++k) {
+        const int64_t num = t + padding - static_cast<int64_t>(k) * dilation;
+        if (num >= 0 && (num % stride) == 0) {
+            const int64_t o = num / stride;
+            if (o < L_out) {
+                const auto gv = cplx::internal::cplx_io<Z>::load(go_bc + o);
+                const auto wv = cplx::internal::cplx_io<Z>::load(w_c + k);
+                const R gr = static_cast<R>(gv.re), gi = static_cast<R>(gv.im);
+                const R wr = static_cast<R>(wv.re), wi = static_cast<R>(wv.im);
+                // grad_x += grad_out * conj(w)
+                acc_r += gr * wr + gi * wi;
+                acc_i += gi * wr - gr * wi;
+            }
+        }
+    }
+    cplx::internal::cplx_io<Z>::store(grad_x + idx, Comp(acc_r, acc_i));
+}
+
+template <typename Z>
+__global__ void depthwise_conv1d_bwd_dw_db_kernel(
+    const Z* __restrict__ grad_out,
+    const Z* __restrict__ x,
+    Z* __restrict__ grad_w,
+    Z* __restrict__ grad_b,
+    int64_t B,
+    int64_t C,
+    int64_t L_in,
+    int64_t L_out,
+    int32_t K,
+    int32_t stride,
+    int32_t padding,
+    int32_t dilation) {
+    const int64_t c = static_cast<int64_t>(blockIdx.x);
+    const int32_t k = static_cast<int32_t>(blockIdx.y);
+    if (c >= C || k >= K) return;
+
+    using Comp = typename cplx::internal::cplx_io<Z>::compute_t;
+    using R = typename real_of<Comp>::type;
+
+    __shared__ R smem[8];
+
+    const int64_t total_bo = B * L_out;
+    const int64_t k_dil = static_cast<int64_t>(k) * dilation;
+    const bool need_w = (grad_w != nullptr);
+    const bool need_b = (grad_b != nullptr && k == 0);
+
+    R wr_acc = static_cast<R>(0), wi_acc = static_cast<R>(0);
+    R br_acc = static_cast<R>(0), bi_acc = static_cast<R>(0);
+
+    for (int64_t p = threadIdx.x; p < total_bo; p += blockDim.x) {
+        const int64_t b = p / L_out;
+        const int64_t o = p - b * L_out;
+        const int64_t bc = b * C + c;
+        const auto gv = cplx::internal::cplx_io<Z>::load(grad_out + bc * L_out + o);
+        const R gr = static_cast<R>(gv.re), gi = static_cast<R>(gv.im);
+        if (need_b) {
+            br_acc += gr;
+            bi_acc += gi;
+        }
+        if (need_w) {
+            const int64_t in_t = o * stride - padding + k_dil;
+            if (in_t >= 0 && in_t < L_in) {
+                const auto xv = cplx::internal::cplx_io<Z>::load(x + bc * L_in + in_t);
+                const R xr = static_cast<R>(xv.re), xi = static_cast<R>(xv.im);
+                // grad_w += grad_out * conj(x)
+                wr_acc += gr * xr + gi * xi;
+                wi_acc += gi * xr - gr * xi;
+            }
+        }
+    }
+
+    if (need_w) {
+        const R tot_wr = block_sum_t<R, 8>(wr_acc, smem);
+        const R tot_wi = block_sum_t<R, 8>(wi_acc, smem);
+        if (threadIdx.x == 0) {
+            cplx::internal::cplx_io<Z>::store(grad_w + c * K + k, Comp(tot_wr, tot_wi));
+        }
+    }
+    if (need_b) {
+        const R tot_br = block_sum_t<R, 8>(br_acc, smem);
+        const R tot_bi = block_sum_t<R, 8>(bi_acc, smem);
+        if (threadIdx.x == 0) {
+            cplx::internal::cplx_io<Z>::store(grad_b + c, Comp(tot_br, tot_bi));
+        }
+    }
+}
+
+}  // namespace
+
+extern "C" {
+
+CPLX_API int32_t cplx_adamw_step(const cplx_tensor_desc_t* param,
+                                 const cplx_tensor_desc_t* grad,
+                                 const cplx_tensor_desc_t* exp_avg,
+                                 const cplx_tensor_desc_t* exp_avg_sq,
+                                 float lr,
+                                 float beta1,
+                                 float beta2,
+                                 float eps,
+                                 float weight_decay,
+                                 float step_size,
+                                 float inv_bc2,
+                                 int32_t phase_equivariant,
+                                 void* stream_ptr) {
+    int64_t np = 0, ng = 0, nm = 0, nv = 0;
+    if (!cplx::internal::validate_contiguous_tensor(param, "param", np) ||
+        !cplx::internal::validate_contiguous_tensor(grad, "grad", ng) ||
+        !cplx::internal::validate_contiguous_tensor(exp_avg, "exp_avg", nm) ||
+        !cplx::internal::validate_contiguous_tensor(exp_avg_sq, "exp_avg_sq", nv)) {
+        return -1;
+    }
+    if (!cplx::internal::is_complex_dtype(param->dtype) || param->dtype != grad->dtype ||
+        !cplx::internal::same_shape(param, grad) ||
+        exp_avg->dtype != CPLX_DTYPE_F32 || exp_avg_sq->dtype != CPLX_DTYPE_F32) {
+        return cplx::internal::fail("adamw_step expects matching complex param/grad and f32 exp_avg/exp_avg_sq");
+    }
+    if (!cplx::internal::same_device(param, grad) ||
+        !cplx::internal::same_device(param, exp_avg) ||
+        !cplx::internal::same_device(param, exp_avg_sq)) {
+        return cplx::internal::fail("adamw_step tensors must reside on the same CUDA device");
+    }
+    const int64_t expected_nv = phase_equivariant ? np : (2 * np);
+    if (nm != 2 * np || nv != expected_nv) {
+        return cplx::internal::fail("adamw_step exp_avg/exp_avg_sq numel mismatch");
+    }
+    if (np == 0) return 0;
+
+    cplx::internal::ScopedCudaDevice dev_guard(param->device_id);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const float decay = 1.0f - lr * weight_decay;
+    const bool do_wd = (weight_decay != 0.0f);
+    const float one_m_b1 = 1.0f - beta1;
+    const float one_m_b2 = 1.0f - beta2;
+    const int blocks = std::min(grid_for(np), 4096);
+
+    return dispatch_cplx(param->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (phase_equivariant) {
+            cplx_adamw_single_kernel<Z, true><<<blocks, 256, 0, stream>>>(
+                reinterpret_cast<Z*>(param->data),
+                reinterpret_cast<const Z*>(grad->data),
+                reinterpret_cast<float*>(exp_avg->data),
+                reinterpret_cast<float*>(exp_avg_sq->data),
+                np, decay, do_wd, beta1, one_m_b1, beta2, one_m_b2, eps, step_size, inv_bc2);
+        } else {
+            cplx_adamw_single_kernel<Z, false><<<blocks, 256, 0, stream>>>(
+                reinterpret_cast<Z*>(param->data),
+                reinterpret_cast<const Z*>(grad->data),
+                reinterpret_cast<float*>(exp_avg->data),
+                reinterpret_cast<float*>(exp_avg_sq->data),
+                np, decay, do_wd, beta1, one_m_b1, beta2, one_m_b2, eps, step_size, inv_bc2);
+        }
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "cplx_adamw_single_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_adamw_step_multi(int32_t count,
+                                       const cplx_tensor_desc_t* const* params,
+                                       const cplx_tensor_desc_t* const* grads,
+                                       const cplx_tensor_desc_t* const* exp_avgs,
+                                       const cplx_tensor_desc_t* const* exp_avg_sqs,
+                                       float lr,
+                                       float beta1,
+                                       float beta2,
+                                       float eps,
+                                       float weight_decay,
+                                       float step_size,
+                                       float inv_bc2,
+                                       int32_t phase_equivariant,
+                                       void* stream_ptr) {
+    if (count < 0) return cplx::internal::fail("adamw_step_multi count must be >= 0");
+    if (count == 0) return 0;
+    if (!params || !grads || !exp_avgs || !exp_avg_sqs) {
+        return cplx::internal::fail("adamw_step_multi null descriptor array");
+    }
+
+    const int32_t ref_dtype = params[0] ? params[0]->dtype : -1;
+    const int32_t ref_dev = params[0] ? params[0]->device_id : -1;
+    if (!cplx::internal::is_complex_dtype(ref_dtype)) {
+        return cplx::internal::fail("adamw_step_multi expects complex param dtype");
+    }
+
+    cplx::internal::ScopedCudaDevice dev_guard(ref_dev);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    const float decay = 1.0f - lr * weight_decay;
+    const bool do_wd = (weight_decay != 0.0f);
+    const float one_m_b1 = 1.0f - beta1;
+    const float one_m_b2 = 1.0f - beta2;
+
+    int32_t idx = 0;
+    while (idx < count) {
+        AdamWBatchArgs args{};
+        args.count = 0;
+        int64_t max_n = 0;
+        while (idx < count && args.count < kAdamWBatchMax) {
+            const cplx_tensor_desc_t* p = params[idx];
+            const cplx_tensor_desc_t* g = grads[idx];
+            const cplx_tensor_desc_t* m = exp_avgs[idx];
+            const cplx_tensor_desc_t* v = exp_avg_sqs[idx];
+            ++idx;
+            int64_t np = 0, ng = 0, nm = 0, nv = 0;
+            if (!cplx::internal::validate_contiguous_tensor(p, "param", np) ||
+                !cplx::internal::validate_contiguous_tensor(g, "grad", ng) ||
+                !cplx::internal::validate_contiguous_tensor(m, "exp_avg", nm) ||
+                !cplx::internal::validate_contiguous_tensor(v, "exp_avg_sq", nv)) {
+                return -1;
+            }
+            if (p->dtype != ref_dtype || g->dtype != ref_dtype ||
+                !cplx::internal::same_shape(p, g) ||
+                m->dtype != CPLX_DTYPE_F32 || v->dtype != CPLX_DTYPE_F32) {
+                return cplx::internal::fail("adamw_step_multi dtype/shape mismatch");
+            }
+            if (p->device_id != ref_dev || g->device_id != ref_dev ||
+                m->device_id != ref_dev || v->device_id != ref_dev) {
+                return cplx::internal::fail("adamw_step_multi all tensors must be on the same CUDA device");
+            }
+            const int64_t expected_nv = phase_equivariant ? np : (2 * np);
+            if (nm != 2 * np || nv != expected_nv) {
+                return cplx::internal::fail("adamw_step_multi state numel mismatch");
+            }
+            if (np == 0) continue;
+            const int slot = args.count++;
+            args.p[slot] = p->data;
+            args.g[slot] = g->data;
+            args.m[slot] = reinterpret_cast<float*>(m->data);
+            args.v[slot] = reinterpret_cast<float*>(v->data);
+            args.n[slot] = np;
+            if (np > max_n) max_n = np;
+        }
+        if (args.count == 0) continue;
+        const int blocks_x = std::min(grid_for(max_n), 512);
+        const dim3 grd(static_cast<unsigned int>(blocks_x), static_cast<unsigned int>(args.count));
+        const int32_t rc = dispatch_cplx(ref_dtype, [&](auto ztag) {
+            using Z = decltype(ztag);
+            if (phase_equivariant) {
+                cplx_adamw_batch_kernel<Z, true><<<grd, 256, 0, stream>>>(
+                    args, decay, do_wd, beta1, one_m_b1, beta2, one_m_b2, eps, step_size, inv_bc2);
+            } else {
+                cplx_adamw_batch_kernel<Z, false><<<grd, 256, 0, stream>>>(
+                    args, decay, do_wd, beta1, one_m_b1, beta2, one_m_b2, eps, step_size, inv_bc2);
+            }
+            const cudaError_t err = cudaGetLastError();
+            return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "cplx_adamw_batch_kernel");
+        });
+        if (rc != 0) return rc;
+    }
+    return 0;
+}
+
+CPLX_API int32_t cplx_depthwise_conv1d_fwd(const cplx_tensor_desc_t* x,
+                                           const cplx_tensor_desc_t* weight,
+                                           const cplx_tensor_desc_t* bias,
+                                           const cplx_tensor_desc_t* out,
+                                           int32_t stride,
+                                           int32_t padding,
+                                           int32_t dilation,
+                                           void* stream_ptr) {
+    int64_t nx = 0, nw = 0, no = 0;
+    if (!cplx::internal::validate_contiguous_tensor(x, "x", nx) ||
+        !cplx::internal::validate_contiguous_tensor(weight, "weight", nw) ||
+        !cplx::internal::validate_contiguous_tensor(out, "out", no)) {
+        return -1;
+    }
+    if (x->ndim != 3 || weight->ndim != 3 || out->ndim != 3 ||
+        weight->shape[1] != 1 || weight->shape[0] != x->shape[1] ||
+        out->shape[0] != x->shape[0] || out->shape[1] != x->shape[1] ||
+        x->dtype != weight->dtype || x->dtype != out->dtype ||
+        stride <= 0 || padding < 0 || dilation <= 0 || weight->shape[2] <= 0) {
+        return cplx::internal::fail("depthwise_conv1d_fwd shape/dtype/hyperparameter mismatch");
+    }
+    if (!cplx::internal::same_device(x, weight) || !cplx::internal::same_device(x, out)) {
+        return cplx::internal::fail("depthwise_conv1d_fwd tensors must reside on the same CUDA device");
+    }
+    const int64_t B = x->shape[0], C = x->shape[1], L_in = x->shape[2];
+    const int32_t K = static_cast<int32_t>(weight->shape[2]);
+    const int64_t expected_lout = (L_in + 2LL * padding - static_cast<int64_t>(dilation) * (K - 1) - 1) / stride + 1;
+    if (expected_lout <= 0 || out->shape[2] != expected_lout) {
+        return cplx::internal::fail("depthwise_conv1d_fwd output length mismatch");
+    }
+    if (bias != nullptr) {
+        int64_t nb = 0;
+        if (!cplx::internal::validate_contiguous_tensor(bias, "bias", nb) ||
+            bias->ndim != 1 || nb != C || bias->dtype != x->dtype ||
+            !cplx::internal::same_device(x, bias)) {
+            return cplx::internal::fail("depthwise_conv1d_fwd bias shape/dtype/device mismatch");
+        }
+    }
+    if (no == 0) return 0;
+
+    cplx::internal::ScopedCudaDevice dev_guard(x->device_id);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(x->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        depthwise_conv1d_fwd_kernel<Z><<<grid_for(no), 256, 0, stream>>>(
+            reinterpret_cast<const Z*>(x->data),
+            reinterpret_cast<const Z*>(weight->data),
+            bias ? reinterpret_cast<const Z*>(bias->data) : nullptr,
+            reinterpret_cast<Z*>(out->data),
+            B, C, L_in, expected_lout, K, stride, padding, dilation);
+        const cudaError_t err = cudaGetLastError();
+        return err == cudaSuccess ? 0 : cplx::internal::fail_cuda(err, "depthwise_conv1d_fwd_kernel");
+    });
+}
+
+CPLX_API int32_t cplx_depthwise_conv1d_bwd(const cplx_tensor_desc_t* grad_out,
+                                           const cplx_tensor_desc_t* x,
+                                           const cplx_tensor_desc_t* weight,
+                                           const cplx_tensor_desc_t* grad_x,
+                                           const cplx_tensor_desc_t* grad_w,
+                                           const cplx_tensor_desc_t* grad_b,
+                                           int32_t stride,
+                                           int32_t padding,
+                                           int32_t dilation,
+                                           void* stream_ptr) {
+    int64_t ngo = 0, nx = 0, nw = 0;
+    if (!cplx::internal::validate_contiguous_tensor(grad_out, "grad_out", ngo) ||
+        !cplx::internal::validate_contiguous_tensor(x, "x", nx) ||
+        !cplx::internal::validate_contiguous_tensor(weight, "weight", nw)) {
+        return -1;
+    }
+    if (grad_out->ndim != 3 || x->ndim != 3 || weight->ndim != 3 ||
+        weight->shape[1] != 1 || weight->shape[0] != x->shape[1] ||
+        grad_out->shape[0] != x->shape[0] || grad_out->shape[1] != x->shape[1] ||
+        grad_out->dtype != x->dtype || weight->dtype != x->dtype ||
+        stride <= 0 || padding < 0 || dilation <= 0 || weight->shape[2] <= 0) {
+        return cplx::internal::fail("depthwise_conv1d_bwd shape/dtype/hyperparameter mismatch");
+    }
+    if (!cplx::internal::same_device(x, grad_out) || !cplx::internal::same_device(x, weight)) {
+        return cplx::internal::fail("depthwise_conv1d_bwd tensors must reside on the same CUDA device");
+    }
+    const int64_t B = x->shape[0], C = x->shape[1], L_in = x->shape[2], L_out = grad_out->shape[2];
+    const int32_t K = static_cast<int32_t>(weight->shape[2]);
+    if (grad_x != nullptr) {
+        int64_t ngx = 0;
+        if (!cplx::internal::validate_contiguous_tensor(grad_x, "grad_x", ngx) ||
+            !cplx::internal::same_shape(grad_x, x) || grad_x->dtype != x->dtype ||
+            !cplx::internal::same_device(x, grad_x)) {
+            return cplx::internal::fail("depthwise_conv1d_bwd grad_x mismatch");
+        }
+    }
+    if (grad_w != nullptr) {
+        int64_t ngw = 0;
+        if (!cplx::internal::validate_contiguous_tensor(grad_w, "grad_w", ngw) ||
+            !cplx::internal::same_shape(grad_w, weight) || grad_w->dtype != x->dtype ||
+            !cplx::internal::same_device(x, grad_w)) {
+            return cplx::internal::fail("depthwise_conv1d_bwd grad_w mismatch");
+        }
+    }
+    if (grad_b != nullptr) {
+        int64_t ngb = 0;
+        if (!cplx::internal::validate_contiguous_tensor(grad_b, "grad_b", ngb) ||
+            grad_b->ndim != 1 || ngb != C || grad_b->dtype != x->dtype ||
+            !cplx::internal::same_device(x, grad_b)) {
+            return cplx::internal::fail("depthwise_conv1d_bwd grad_b mismatch");
+        }
+    }
+    if (nx == 0 || ngo == 0) return 0;
+
+    cplx::internal::ScopedCudaDevice dev_guard(x->device_id);
+    const cudaStream_t stream = reinterpret_cast<cudaStream_t>(stream_ptr);
+    return dispatch_cplx(x->dtype, [&](auto ztag) {
+        using Z = decltype(ztag);
+        if (grad_x != nullptr) {
+            depthwise_conv1d_bwd_dx_kernel<Z><<<grid_for(nx), 256, 0, stream>>>(
+                reinterpret_cast<const Z*>(grad_out->data),
+                reinterpret_cast<const Z*>(weight->data),
+                reinterpret_cast<Z*>(grad_x->data),
+                B, C, L_in, L_out, K, stride, padding, dilation);
+            const cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "depthwise_conv1d_bwd_dx_kernel");
+        }
+        if (grad_w != nullptr || grad_b != nullptr) {
+            const dim3 grd(static_cast<unsigned int>(C), grad_w != nullptr ? static_cast<unsigned int>(K) : 1u);
+            depthwise_conv1d_bwd_dw_db_kernel<Z><<<grd, 256, 0, stream>>>(
+                reinterpret_cast<const Z*>(grad_out->data),
+                reinterpret_cast<const Z*>(x->data),
+                grad_w ? reinterpret_cast<Z*>(grad_w->data) : nullptr,
+                grad_b ? reinterpret_cast<Z*>(grad_b->data) : nullptr,
+                B, C, L_in, L_out, K, stride, padding, dilation);
+            const cudaError_t err = cudaGetLastError();
+            if (err != cudaSuccess) return cplx::internal::fail_cuda(err, "depthwise_conv1d_bwd_dw_db_kernel");
+        }
+        return 0;
+    });
 }
 
 }  // extern "C"

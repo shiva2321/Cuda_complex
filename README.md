@@ -187,7 +187,8 @@ All numbers below are `OBSERVED` on an `NVIDIA GeForce RTX 3060` 12 GB (`sm_86`)
 | **Attention (`O(1)` VRAM)** | `abs_flash_fp16` (`4×8×2048×64`, causal) | `7.41` / `38.29 ms` | Chunked cuBLAS `abs` (`47.80` / `131.29 ms`) | **`6.45x` fwd / `3.43x` bwd** |
 | **Normalization** | `BatchNorm2d` train (`16×64×128²`, exact `2×2`) | `2.69 ms` | `complextorch` (`14.70 ms`) / `torchcvnn` (`88.06 ms`) | **`5.46x–32.72x`** |
 | **Normalization** | `LayerNorm` (`64×512×256` fwd) | `0.65 ms` | `complextorch` (`7.21 ms`, `max_diff=1.91e-6`) | **`11.08x`** |
-| **Sequence / SSM** | `diag_scan` (decoupled) & `ComplexLRUBlock` | `0.34` / `4.13 ms` | Eager loop (`16.48 ms`) / `complextorch` (`86.72 ms`) | **`48.14x` / `21.00x`** |
+| **Sequence / SSM** | `diag_scan` (decoupled), `selective_complex_scan`, `ComplexLRUBlock` | `0.34` / `0.33` / `4.13 ms` | Eager loop (`16.48 ms`) / eager gate+scan (`1.64 ms`) / `complextorch` (`86.72 ms`) | **`48.14x` / `4.97x` / `21.00x`** |
+| **Training (v0.5)** | `ComplexAdamW` (multi-tensor) & depthwise `ComplexConv1d` (`k=4`) | `1.21` / `0.16 ms` | Eager `ComplexAdamW` (`25.72 ms`) / PyTorch `F.conv1d(c64)` (`1.78 ms`) | **`21.23x` / `10.81x`** |
 | **MRI NUFFT 2D/3D** | `EsNufft2d` & `EsNufft3dAdjoint` (`J=6`, WSL2) | `0.96` / `2.75 ms` | v0.3 `KbNufft` (`2.48`/`6.34 ms`); `cufinufft 2.5.1` (`6.79 ms` 3D adj) | **`2.58x` vs KB / `2.47x` vs `cufinufft`** |
 | **Batched Linalg** | `hermitian_eigh[brent_luk]` (`B=4096`, `N=2..8`) | `0.069–0.417 ms` | cuSOLVER `torch.linalg.eigh` (`0.353–1.258 ms`) | **`3.02x–5.15x`** |
 | **Activations & Quant** | `ModReLU` (`8M`) / `polar_quantize` (`polar8`) | `0.43` / `0.18 ms` | PyTorch eager (`2.94` / `10.72 ms`) | **`6.90x` / `58.84x`** |
@@ -237,7 +238,7 @@ Full evidence ledger and reproducible commands live in [`docs/CLAIMS.md`](docs/C
 | **C++/CUDA CTest (`3` toolchains)** | `IMPLEMENTED` | **`25/25`** on MSVC 2022, WSL2 GCC 13, WSL2 Clang 18; `43/43` multi-arch (`sm_75..120`); `find_package(cplx)` pass |
 | **Host C++20 & Guard Zones** | `IMPLEMENTED` | **`4,806` assertions × 3 compilers** (strict `-Werror` / `/WX`, fast-math rejected); `test_linalg` `153/153`; `test_guard_zones` `35,736/35,736` |
 | **NVIDIA Compute Sanitizer** | `IMPLEMENTED` | **`44/44` clean** (`memcheck`, `initcheck`, `synccheck`, `racecheck`) across all `11` CUDA binaries via [`scripts/sanitize.ps1`](scripts/sanitize.ps1) |
-| **Python `cplx_torch` Suite** | `IMPLEMENTED` | **`119/119` passed** (`cp311-abi3` portable build): CUDA + CPU parity, `opcheck`, Ozaki-II FP64, ES NUFFT, Brent–Luk `eigh`, decoupled scan, CuPy |
+| **Python `cplx_torch` Suite** | `IMPLEMENTED` | **`159/159` passed** (`cp311-abi3` build): CUDA + CPU parity, `opcheck`, fused `ComplexAdamW`, depthwise `ComplexConv1d`, `selective_complex_scan`, Ozaki-II FP64, ES NUFFT, Brent–Luk `eigh`, CuPy, NaN/OOB safety |
 | **Scalar Accuracy & Harness** | `OBSERVED` | **`0` special mismatches** (`35 × 4`); `80/80` `pow`/`pow_real` pass (`<= 1.071 u`); `1,399/1,400` in [`smoke_current.json`](reports/smoke_current.json) + `exp_overflow_band` (`307/308`) |
 | **Non-`sm_86` GPUs & CUDA < 13.5** | `UNAUDITED` | `sm_75, 80, 89, 90, 100, 120` + `compute_120` PTX compile/link-verified only; Linux CI adds CUDA `12.8` build in [`wheels.yml`](.github/workflows/wheels.yml) |
 

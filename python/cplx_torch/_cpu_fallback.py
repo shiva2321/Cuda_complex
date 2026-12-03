@@ -270,6 +270,31 @@ def complex_diag_scan(a: torch.Tensor, u: torch.Tensor, h0: torch.Tensor | None 
     return _from_c(res, od, bf)
 
 
+def selective_complex_scan(
+    r_raw: torch.Tensor,
+    dtheta_raw: torch.Tensor,
+    i_raw: torch.Tensor,
+    base_omega: torch.Tensor,
+    v_in: torch.Tensor,
+    h0: torch.Tensor | None = None,
+    r_min: float = 0.05,
+    r_max: float = 0.995,
+    theta_scale: float = 1.5707963267948966,
+) -> torch.Tensor:
+    vc, od, bf = _to_c(v_in)
+    r_t = float(r_min) + (float(r_max) - float(r_min)) * torch.sigmoid(r_raw.float())
+    theta_t = base_omega.float().view(*([1] * (r_raw.ndim - 1)), -1) + float(theta_scale) * torch.tanh(dtheta_raw.float())
+    i_t = torch.sigmoid(i_raw.float())
+    a_t = torch.polar(r_t, theta_t).to(vc.dtype)
+    norm_scale = torch.sqrt((1.0 - r_t * r_t).clamp_min(1e-4)) * i_t
+    u_t = vc * norm_scale.to(vc.real.dtype)
+    h0_c = None if h0 is None else _to_c(h0)[0]
+    lead = vc.shape[:-2]
+    T, D = vc.shape[-2], vc.shape[-1]
+    out = complex_diag_scan(a_t.reshape(-1, T, D), u_t.reshape(-1, T, D), h0_c.reshape(-1, D) if h0_c is not None else None)
+    return _from_c(out.reshape(*lead, T, D), od, bf)
+
+
 def mod_max_pool2d(x: torch.Tensor, kH: int, kW: int, sH: int, sW: int, pH: int, pW: int) -> torch.Tensor:
     xc, od, bf = _to_c(x)
     mag = torch.hypot(xc.real.float(), xc.imag.float())

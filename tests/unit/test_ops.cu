@@ -278,3 +278,124 @@ TEST_CASE("rmsnorm, split_to_planar, and combine_4m C++ wrappers") {
         CHECK(hout[i].im == doctest::Approx(hx[i].im + hx[i].re).epsilon(1e-5f));
     }
 }
+
+TEST_CASE("v0.5.0 fused adamw, depthwise conv1d, selective scan, and warp rmsnorm") {
+    // 1. Fused ComplexAdamW (single + multi)
+    {
+        const int64_t N = 64;
+        std::vector<cplx::cfloat> hp(N), hg(N);
+        for (int64_t i = 0; i < N; ++i) {
+            hp[i] = cplx::cfloat(0.1f * (i % 7 - 3), -0.05f * (i % 5 - 2));
+            hg[i] = cplx::cfloat(0.2f * (i % 3 - 1), 0.15f * ((i + 1) % 3 - 1));
+        }
+        cplx::device_buffer<cplx::cfloat> dp(N), dg(N);
+        cplx::device_buffer<float> dm(2 * N), dv(N);
+        dp.copy_from_host(hp.data(), N);
+        dg.copy_from_host(hg.data(), N);
+        CPLX_CUDA_CHECK(cudaMemset(dm.data(), 0, 2 * N * sizeof(float)));
+        CPLX_CUDA_CHECK(cudaMemset(dv.data(), 0, N * sizeof(float)));
+
+        int64_t sp[1] = {N}, sm[2] = {N, 2};
+        cplx_tensor_desc_t p_d{dp.data(), 1, CPLX_DTYPE_CFLOAT, sp, nullptr, 0};
+        cplx_tensor_desc_t g_d{dg.data(), 1, CPLX_DTYPE_CFLOAT, sp, nullptr, 0};
+        cplx_tensor_desc_t m_d{dm.data(), 2, CPLX_DTYPE_F32, sm, nullptr, 0};
+        cplx_tensor_desc_t v_d{dv.data(), 1, CPLX_DTYPE_F32, sp, nullptr, 0};
+        CHECK(cplx_adamw_step(&p_d, &g_d, &m_d, &v_d, 1e-3f, 0.9f, 0.999f, 1e-8f, 1e-2f, 1e-2f, 1000.0f, 1, nullptr) == 0);
+
+        const cplx_tensor_desc_t* ps[2] = {&p_d, &p_d};
+        const cplx_tensor_desc_t* gs[2] = {&g_d, &g_d};
+        const cplx_tensor_desc_t* ms[2] = {&m_d, &m_d};
+        const cplx_tensor_desc_t* vs[2] = {&v_d, &v_d};
+        CHECK(cplx_adamw_step_multi(1, ps, gs, ms, vs, 1e-3f, 0.9f, 0.999f, 1e-8f, 1e-2f, 5e-3f, 500.0f, 1, nullptr) == 0);
+        CPLX_CUDA_CHECK(cudaDeviceSynchronize());
+    }
+
+    // 2. Depthwise ComplexConv1d fwd + bwd
+    {
+        const int64_t B = 2, C = 8, L = 16, K = 4, pad = 3, Lout = L + pad;
+        std::vector<cplx::cfloat> hx(B * C * L, cplx::cfloat(0.5f, -0.25f));
+        std::vector<cplx::cfloat> hw(C * K, cplx::cfloat(0.25f, 0.1f));
+        std::vector<cplx::cfloat> hb(C, cplx::cfloat(0.1f, -0.1f));
+        std::vector<cplx::cfloat> hgo(B * C * Lout, cplx::cfloat(0.3f, 0.2f));
+        cplx::device_buffer<cplx::cfloat> dx(B * C * L), dw(C * K), db(C), dout(B * C * Lout);
+        cplx::device_buffer<cplx::cfloat> dgo(B * C * Lout), dgx(B * C * L), dgw(C * K), dgb(C);
+        dx.copy_from_host(hx.data(), hx.size());
+        dw.copy_from_host(hw.data(), hw.size());
+        db.copy_from_host(hb.data(), hb.size());
+        dgo.copy_from_host(hgo.data(), hgo.size());
+
+        int64_t sx[3] = {B, C, L}, sw[3] = {C, 1, K}, sb[1] = {C}, so[3] = {B, C, Lout};
+        cplx_tensor_desc_t x_d{dx.data(), 3, CPLX_DTYPE_CFLOAT, sx, nullptr, 0};
+        cplx_tensor_desc_t w_d{dw.data(), 3, CPLX_DTYPE_CFLOAT, sw, nullptr, 0};
+        cplx_tensor_desc_t b_d{db.data(), 1, CPLX_DTYPE_CFLOAT, sb, nullptr, 0};
+        cplx_tensor_desc_t o_d{dout.data(), 3, CPLX_DTYPE_CFLOAT, so, nullptr, 0};
+        cplx_tensor_desc_t go_d{dgo.data(), 3, CPLX_DTYPE_CFLOAT, so, nullptr, 0};
+        cplx_tensor_desc_t gx_d{dgx.data(), 3, CPLX_DTYPE_CFLOAT, sx, nullptr, 0};
+        cplx_tensor_desc_t gw_d{dgw.data(), 3, CPLX_DTYPE_CFLOAT, sw, nullptr, 0};
+        cplx_tensor_desc_t gb_d{dgb.data(), 1, CPLX_DTYPE_CFLOAT, sb, nullptr, 0};
+        CHECK(cplx_depthwise_conv1d_fwd(&x_d, &w_d, &b_d, &o_d, 1, static_cast<int32_t>(pad), 1, nullptr) == 0);
+        CHECK(cplx_depthwise_conv1d_bwd(&go_d, &x_d, &w_d, &gx_d, &gw_d, &gb_d, 1, static_cast<int32_t>(pad), 1, nullptr) == 0);
+        CPLX_CUDA_CHECK(cudaDeviceSynchronize());
+    }
+
+    // 3. Fused Selective Complex Scan (both CUB block path and BD >= 1024 coalesced path)
+    for (int mode = 0; mode < 2; ++mode) {
+        const int64_t B = (mode == 0) ? 2 : 32;
+        const int64_t T = (mode == 0) ? 32 : 16;
+        const int64_t D = (mode == 0) ? 16 : 36;  // BD=32 vs BD=1152
+        const int64_t N = B * T * D;
+        std::vector<float> hr(N, 0.2f), hdt(N, -0.1f), hi(N, 0.5f), hbo(D, 0.3f);
+        std::vector<cplx::cfloat> hv(N, cplx::cfloat(0.4f, -0.2f)), hh0(B * D, cplx::cfloat(0.1f, 0.05f));
+        std::vector<cplx::cfloat> hgh(N, cplx::cfloat(0.25f, 0.15f));
+        cplx::device_buffer<float> dr(N), ddt(N), di(N), dbo(D), dgr(N), dgdt(N), dgi(N), dgbo(D);
+        cplx::device_buffer<cplx::cfloat> dv(N), dh0(B * D), dh(N), dgh(N), dgv(N), dgh0(B * D);
+        dr.copy_from_host(hr.data(), N); ddt.copy_from_host(hdt.data(), N);
+        di.copy_from_host(hi.data(), N); dbo.copy_from_host(hbo.data(), D);
+        dv.copy_from_host(hv.data(), N); dh0.copy_from_host(hh0.data(), B * D);
+        dgh.copy_from_host(hgh.data(), N);
+
+        int64_t s3[3] = {B, T, D}, s2[2] = {B, D}, s1[1] = {D};
+        cplx_tensor_desc_t r_d{dr.data(), 3, CPLX_DTYPE_F32, s3, nullptr, 0};
+        cplx_tensor_desc_t dt_d{ddt.data(), 3, CPLX_DTYPE_F32, s3, nullptr, 0};
+        cplx_tensor_desc_t i_d{di.data(), 3, CPLX_DTYPE_F32, s3, nullptr, 0};
+        cplx_tensor_desc_t bo_d{dbo.data(), 1, CPLX_DTYPE_F32, s1, nullptr, 0};
+        cplx_tensor_desc_t v_d{dv.data(), 3, CPLX_DTYPE_CFLOAT, s3, nullptr, 0};
+        cplx_tensor_desc_t h0_d{dh0.data(), 2, CPLX_DTYPE_CFLOAT, s2, nullptr, 0};
+        cplx_tensor_desc_t h_d{dh.data(), 3, CPLX_DTYPE_CFLOAT, s3, nullptr, 0};
+        cplx_tensor_desc_t gh_d{dgh.data(), 3, CPLX_DTYPE_CFLOAT, s3, nullptr, 0};
+        cplx_tensor_desc_t gr_d{dgr.data(), 3, CPLX_DTYPE_F32, s3, nullptr, 0};
+        cplx_tensor_desc_t gdt_d{dgdt.data(), 3, CPLX_DTYPE_F32, s3, nullptr, 0};
+        cplx_tensor_desc_t gi_d{dgi.data(), 3, CPLX_DTYPE_F32, s3, nullptr, 0};
+        cplx_tensor_desc_t gbo_d{dgbo.data(), 1, CPLX_DTYPE_F32, s1, nullptr, 0};
+        cplx_tensor_desc_t gv_d{dgv.data(), 3, CPLX_DTYPE_CFLOAT, s3, nullptr, 0};
+        cplx_tensor_desc_t gh0_d{dgh0.data(), 2, CPLX_DTYPE_CFLOAT, s2, nullptr, 0};
+        CHECK(cplx_selective_scan_fwd(&r_d, &dt_d, &i_d, &bo_d, &v_d, &h0_d, &h_d, 0.05f, 0.995f, 1.5707963f, nullptr) == 0);
+        CHECK(cplx_selective_scan_bwd(&r_d, &dt_d, &i_d, &bo_d, &v_d, &h_d, &h0_d, &gh_d,
+                                      &gr_d, &gdt_d, &gi_d, &gbo_d, &gv_d, &gh0_d,
+                                      0.05f, 0.995f, 1.5707963f, nullptr) == 0);
+        CPLX_CUDA_CHECK(cudaDeviceSynchronize());
+    }
+
+    // 4. Warp ComplexRMSNorm fwd + bwd (D=58 <= 128)
+    {
+        const int64_t M = 16, D = 58;
+        std::vector<cplx::cfloat> hx(M * D, cplx::cfloat(0.6f, -0.4f));
+        std::vector<float> hg(D, 1.0f);
+        cplx::device_buffer<cplx::cfloat> dx(M * D), dout(M * D), dgo(M * D), dgx(M * D);
+        cplx::device_buffer<float> dgamma(D), dinv(M), dgg(D);
+        dx.copy_from_host(hx.data(), hx.size());
+        dgo.copy_from_host(hx.data(), hx.size());
+        dgamma.copy_from_host(hg.data(), hg.size());
+        int64_t s2[2] = {M, D}, s1[1] = {D}, sm[1] = {M};
+        cplx_tensor_desc_t x_d{dx.data(), 2, CPLX_DTYPE_CFLOAT, s2, nullptr, 0};
+        cplx_tensor_desc_t o_d{dout.data(), 2, CPLX_DTYPE_CFLOAT, s2, nullptr, 0};
+        cplx_tensor_desc_t go_d{dgo.data(), 2, CPLX_DTYPE_CFLOAT, s2, nullptr, 0};
+        cplx_tensor_desc_t gx_d{dgx.data(), 2, CPLX_DTYPE_CFLOAT, s2, nullptr, 0};
+        cplx_tensor_desc_t gm_d{dgamma.data(), 1, CPLX_DTYPE_F32, s1, nullptr, 0};
+        cplx_tensor_desc_t gg_d{dgg.data(), 1, CPLX_DTYPE_F32, s1, nullptr, 0};
+        cplx_tensor_desc_t inv_d{dinv.data(), 1, CPLX_DTYPE_F32, sm, nullptr, 0};
+        CHECK(cplx_rmsnorm_fwd(&x_d, &gm_d, &o_d, &inv_d, 1e-5f, nullptr) == 0);
+        CHECK(cplx_rmsnorm_bwd(&go_d, &x_d, &inv_d, &gm_d, &gx_d, &gg_d, nullptr) == 0);
+        CPLX_CUDA_CHECK(cudaDeviceSynchronize());
+    }
+}

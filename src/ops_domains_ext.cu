@@ -2142,8 +2142,8 @@ __global__ void nufft2d_es_interp_smem_kernel(const Z* __restrict__ grid,
                                               int nbx) {
     const int bin_idx = blockIdx.x;
     const int64_t b = blockIdx.y;
-    const int p_start = bin_offsets[bin_idx];
-    const int p_end = bin_offsets[bin_idx + 1];
+    const int p_start = max(0, bin_offsets[bin_idx]);
+    const int p_end = min(static_cast<int>(M), bin_offsets[bin_idx + 1]);
     if (p_start >= p_end) return;
 
     const int by = bin_idx / nbx;
@@ -2177,12 +2177,21 @@ __global__ void nufft2d_es_interp_smem_kernel(const Z* __restrict__ grid,
 
     for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
         const int m = pt_order[p];
+        if (m < 0 || static_cast<int64_t>(m) >= M) continue;
         const float py = traj_yx[m * 2 + 0];
         const float px = traj_yx[m * 2 + 1];
+        if (!isfinite(py) || !isfinite(px)) {
+            cplx::internal::cplx_io<Z>::store(out_b + m, cplx::cfloat(NAN, NAN));
+            continue;
+        }
         const int cy0 = static_cast<int>(ceilf(py - half_j));
         const int cx0 = static_cast<int>(ceilf(px - half_j));
         const int ly0 = cy0 - y_origin;
         const int lx0 = cx0 - x_origin;
+        if (ly0 < 0 || ly0 + J > sh || lx0 < 0 || lx0 + J > sw) {
+            cplx::internal::cplx_io<Z>::store(out_b + m, cplx::cfloat(0.0f, 0.0f));
+            continue;
+        }
 
         float wy[8], wx[8];
         for (int k = 0; k < J; ++k) {
@@ -2223,8 +2232,8 @@ __global__ void nufft2d_es_spread_smem_kernel(const Z* __restrict__ vals,
                                               int nbx) {
     const int bin_idx = blockIdx.x;
     const int64_t b = blockIdx.y;
-    const int p_start = bin_offsets[bin_idx];
-    const int p_end = bin_offsets[bin_idx + 1];
+    const int p_start = max(0, bin_offsets[bin_idx]);
+    const int p_end = min(static_cast<int>(M), bin_offsets[bin_idx + 1]);
     if (p_start >= p_end) return;
 
     const int by = bin_idx / nbx;
@@ -2252,14 +2261,17 @@ __global__ void nufft2d_es_spread_smem_kernel(const Z* __restrict__ vals,
 
     for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
         const int m = pt_order[p];
-        const auto vv = cplx::internal::cplx_io<Z>::load(vals_b + m);
-        const float vr = static_cast<float>(vv.re), vi = static_cast<float>(vv.im);
+        if (m < 0 || static_cast<int64_t>(m) >= M) continue;
         const float py = traj_yx[m * 2 + 0];
         const float px = traj_yx[m * 2 + 1];
+        if (!isfinite(py) || !isfinite(px)) continue;
         const int cy0 = static_cast<int>(ceilf(py - half_j));
         const int cx0 = static_cast<int>(ceilf(px - half_j));
         const int ly0 = cy0 - y_origin;
         const int lx0 = cx0 - x_origin;
+        if (ly0 < 0 || ly0 + J > sh || lx0 < 0 || lx0 + J > sw) continue;
+        const auto vv = cplx::internal::cplx_io<Z>::load(vals_b + m);
+        const float vr = static_cast<float>(vv.re), vi = static_cast<float>(vv.im);
 
         float wy[8], wx[8];
         for (int k = 0; k < J; ++k) {
@@ -2316,8 +2328,8 @@ __global__ void nufft3d_es_interp_smem_kernel(const Z* __restrict__ grid,
                                               int nbx) {
     const int bin_idx = blockIdx.x;
     const int64_t b = blockIdx.y;
-    const int p_start = bin_offsets[bin_idx];
-    const int p_end = bin_offsets[bin_idx + 1];
+    const int p_start = max(0, bin_offsets[bin_idx]);
+    const int p_end = min(static_cast<int>(M), bin_offsets[bin_idx + 1]);
     if (p_start >= p_end) return;
 
     const int nbyx = nby * nbx;
@@ -2362,15 +2374,24 @@ __global__ void nufft3d_es_interp_smem_kernel(const Z* __restrict__ grid,
 
     for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
         const int m = pt_order[p];
+        if (m < 0 || static_cast<int64_t>(m) >= M) continue;
         const float pz = traj_zyx[m * 3 + 0];
         const float py = traj_zyx[m * 3 + 1];
         const float px = traj_zyx[m * 3 + 2];
+        if (!isfinite(pz) || !isfinite(py) || !isfinite(px)) {
+            cplx::internal::cplx_io<Z>::store(out_b + m, cplx::cfloat(NAN, NAN));
+            continue;
+        }
         const int cz0 = static_cast<int>(ceilf(pz - half_j));
         const int cy0 = static_cast<int>(ceilf(py - half_j));
         const int cx0 = static_cast<int>(ceilf(px - half_j));
         const int lz0 = cz0 - z_origin;
         const int ly0 = cy0 - y_origin;
         const int lx0 = cx0 - x_origin;
+        if (lz0 < 0 || lz0 + J > sd || ly0 < 0 || ly0 + J > sh || lx0 < 0 || lx0 + J > sw) {
+            cplx::internal::cplx_io<Z>::store(out_b + m, cplx::cfloat(0.0f, 0.0f));
+            continue;
+        }
 
         float wz[8], wy[8], wx[8];
         for (int k = 0; k < J; ++k) {
@@ -2421,8 +2442,8 @@ __global__ void nufft3d_es_spread_smem_kernel(const Z* __restrict__ vals,
                                               int nbx) {
     const int bin_idx = blockIdx.x;
     const int64_t b = blockIdx.y;
-    const int p_start = bin_offsets[bin_idx];
-    const int p_end = bin_offsets[bin_idx + 1];
+    const int p_start = max(0, bin_offsets[bin_idx]);
+    const int p_end = min(static_cast<int>(M), bin_offsets[bin_idx + 1]);
     if (p_start >= p_end) return;
 
     const int nbyx = nby * nbx;
@@ -2457,17 +2478,20 @@ __global__ void nufft3d_es_spread_smem_kernel(const Z* __restrict__ vals,
 
     for (int p = p_start + threadIdx.x; p < p_end; p += blockDim.x) {
         const int m = pt_order[p];
-        const auto vv = cplx::internal::cplx_io<Z>::load(vals_b + m);
-        const float vr = static_cast<float>(vv.re), vi = static_cast<float>(vv.im);
+        if (m < 0 || static_cast<int64_t>(m) >= M) continue;
         const float pz = traj_zyx[m * 3 + 0];
         const float py = traj_zyx[m * 3 + 1];
         const float px = traj_zyx[m * 3 + 2];
+        if (!isfinite(pz) || !isfinite(py) || !isfinite(px)) continue;
         const int cz0 = static_cast<int>(ceilf(pz - half_j));
         const int cy0 = static_cast<int>(ceilf(py - half_j));
         const int cx0 = static_cast<int>(ceilf(px - half_j));
         const int lz0 = cz0 - z_origin;
         const int ly0 = cy0 - y_origin;
         const int lx0 = cx0 - x_origin;
+        if (lz0 < 0 || lz0 + J > sd || ly0 < 0 || ly0 + J > sh || lx0 < 0 || lx0 + J > sw) continue;
+        const auto vv = cplx::internal::cplx_io<Z>::load(vals_b + m);
+        const float vr = static_cast<float>(vv.re), vi = static_cast<float>(vv.im);
 
         float wz[8], wy[8], wx[8];
         for (int k = 0; k < J; ++k) {

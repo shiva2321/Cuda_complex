@@ -497,7 +497,7 @@ class ComplexCayleyLinear(nn.Module):
 
 
 class ComplexSwiGLU(nn.Module):
-    """Complex Gated FFN using fused CUDA mod_silu(gate) * value."""
+    """Complex Gated FFN using a fused gate+value projection and CUDA mod_silu(gate) * value."""
 
     def __init__(
         self,
@@ -509,12 +509,29 @@ class ComplexSwiGLU(nn.Module):
     ) -> None:
         super().__init__()
         h = (d_model * 8) // 3 if hidden_dim is None else int(hidden_dim)
-        self.w_gate = ComplexLinear(d_model, h, bias=bias, precision=precision, dtype=dtype)
-        self.w_val = ComplexLinear(d_model, h, bias=bias, precision=precision, dtype=dtype)
+        self.hidden_dim = h
+        self.w_gate_val = ComplexLinear(d_model, 2 * h, bias=bias, precision=precision, dtype=dtype)
         self.w_out = ComplexLinear(h, d_model, bias=bias, precision=precision, dtype=dtype)
 
+    def _load_from_state_dict(
+        self, state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+    ) -> None:
+        # Backward compatibility with pre-v0.5.0 checkpoints storing separate w_gate / w_val
+        gw_k, vw_k = prefix + "w_gate.weight", prefix + "w_val.weight"
+        gb_k, vb_k = prefix + "w_gate.bias", prefix + "w_val.bias"
+        if gw_k in state_dict and vw_k in state_dict and (prefix + "w_gate_val.weight") not in state_dict:
+            state_dict[prefix + "w_gate_val.weight"] = torch.cat((state_dict.pop(gw_k), state_dict.pop(vw_k)), dim=0)
+            if gb_k in state_dict and vb_k in state_dict:
+                state_dict[prefix + "w_gate_val.bias"] = torch.cat((state_dict.pop(gb_k), state_dict.pop(vb_k)), dim=0)
+        super()._load_from_state_dict(
+            state_dict, prefix, local_metadata, strict, missing_keys, unexpected_keys, error_msgs
+        )
+
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return self.w_out(CF.mod_swiglu(self.w_gate(x), self.w_val(x)))
+        gv = self.w_gate_val(x)
+        split_dim = -2 if CF.is_cbf16(gv) else -1
+        gate, val = gv.chunk(2, dim=split_dim)
+        return self.w_out(CF.mod_swiglu(gate, val))
 
 
 class ComplexTransformerBlock(nn.Module):

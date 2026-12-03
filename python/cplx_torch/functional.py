@@ -464,6 +464,99 @@ def complex_diag_scan(
     return _ComplexDiagScanFn.apply(a, u, h0, t_inner)
 
 
+class _SelectiveComplexScanFn(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx: Any,
+        r_raw: torch.Tensor,
+        dtheta_raw: torch.Tensor,
+        i_raw: torch.Tensor,
+        base_omega: torch.Tensor,
+        v_in: torch.Tensor,
+        h0: torch.Tensor | None,
+        r_min: float,
+        r_max: float,
+        theta_scale: float,
+    ) -> torch.Tensor:
+        rr = r_raw.to(torch.float32).contiguous()
+        dt = dtheta_raw.to(torch.float32).contiguous()
+        ir = i_raw.to(torch.float32).contiguous()
+        bo = base_omega.to(torch.float32).contiguous()
+        vc = _ensure_complex_contiguous(v_in, "v_in")
+        h0c = _ensure_complex_contiguous(h0, "h0") if h0 is not None else None
+        out = torch.empty_like(vc)
+        sp, ds = _current_stream_info(vc.device)
+        load_native().selective_scan_fwd(
+            _cap(rr, ds), _cap(dt, ds), _cap(ir, ds), _cap(bo, ds), _cap(vc, ds),
+            _cap(h0c, ds), _cap(out, ds), float(r_min), float(r_max), float(theta_scale), sp,
+        )
+        if any(ctx.needs_input_grad[:6]):
+            ctx.save_for_backward(rr, dt, ir, bo, vc, out, h0c)
+        ctx.params = (float(r_min), float(r_max), float(theta_scale))
+        ctx.in_dtypes = (r_raw.dtype, dtheta_raw.dtype, i_raw.dtype, base_omega.dtype)
+        return out
+
+    @staticmethod
+    def backward(ctx: Any, grad_h: torch.Tensor):
+        rr, dt, ir, bo, vc, out, h0c = ctx.saved_tensors
+        ghc = _ensure_complex_contiguous(grad_h, "grad_h")
+        gr = torch.empty_like(rr)
+        gdt = torch.empty_like(dt)
+        gi = torch.empty_like(ir)
+        gbo = torch.empty_like(bo) if ctx.needs_input_grad[3] else None
+        gv = torch.empty_like(vc)
+        gh0 = torch.empty_like(h0c) if (h0c is not None and ctx.needs_input_grad[5]) else None
+        r_min, r_max, theta_scale = ctx.params
+        sp, ds = _current_stream_info(vc.device)
+        load_native().selective_scan_bwd(
+            _cap(rr, ds), _cap(dt, ds), _cap(ir, ds), _cap(bo, ds), _cap(vc, ds),
+            _cap(out, ds), _cap(h0c, ds), _cap(ghc, ds),
+            _cap(gr, ds), _cap(gdt, ds), _cap(gi, ds), _cap(gbo, ds), _cap(gv, ds), _cap(gh0, ds),
+            r_min, r_max, theta_scale, sp,
+        )
+        dr_dt, ddt_dt, di_dt, dbo_dt = ctx.in_dtypes
+        return (
+            gr.to(dr_dt) if ctx.needs_input_grad[0] else None,
+            gdt.to(ddt_dt) if ctx.needs_input_grad[1] else None,
+            gi.to(di_dt) if ctx.needs_input_grad[2] else None,
+            gbo.to(dbo_dt) if gbo is not None else None,
+            gv if ctx.needs_input_grad[4] else None,
+            gh0,
+            None,
+            None,
+            None,
+        )
+
+
+def selective_complex_scan(
+    r_raw: torch.Tensor,
+    dtheta_raw: torch.Tensor,
+    i_raw: torch.Tensor,
+    base_omega: torch.Tensor,
+    v_in: torch.Tensor,
+    h0: torch.Tensor | None = None,
+    r_min: float = 0.05,
+    r_max: float = 0.995,
+    theta_scale: float = 1.5707963267948966,
+) -> torch.Tensor:
+    """Fused Selective Complex Wave SSM recurrence h_t = a_t * h_{t-1} + scale_t * v_in_t.
+
+    Fuses sigmoid damping ``r_t = r_min + (r_max - r_min) * sigmoid(r_raw)``,
+    resonant frequency ``theta_t = base_omega + theta_scale * tanh(dtheta_raw)``,
+    polar transition ``a_t = r_t * exp(i * theta_t)``, energy-preserving drive
+    ``scale_t = sqrt(max(1 - r_t^2, 1e-4)) * sigmoid(i_raw)``, and the parallel/coalesced
+    complex recurrence into a single CUDA kernel forward & backward.
+    """
+    if not use_cuda_native(v_in) or v_in.dtype == torch.cdouble:
+        return _cpu.selective_complex_scan(
+            r_raw, dtheta_raw, i_raw, base_omega, v_in, h0=h0,
+            r_min=r_min, r_max=r_max, theta_scale=theta_scale,
+        )
+    return _SelectiveComplexScanFn.apply(
+        r_raw, dtheta_raw, i_raw, base_omega, v_in, h0, float(r_min), float(r_max), float(theta_scale)
+    )
+
+
 def combine_3m(
     p1: torch.Tensor,
     p2: torch.Tensor,
@@ -1069,6 +1162,58 @@ def cayley_unitary(skew_matrix: torch.Tensor, eps: float = 1e-6) -> torch.Tensor
     return torch.linalg.solve(I + A, I - A)
 
 
+class _ComplexDepthwiseConv1dFn(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx: Any,
+        x: torch.Tensor,
+        weight: torch.Tensor,
+        bias: torch.Tensor | None,
+        stride: int,
+        padding: int,
+        dilation: int,
+    ) -> torch.Tensor:
+        xc = _ensure_complex_contiguous(x, "x")
+        wc = _ensure_complex_contiguous(weight, "weight")
+        bc = _ensure_complex_contiguous(bias, "bias") if bias is not None else None
+        lshape = _logical_shape(xc)
+        wshape = _logical_shape(wc)
+        B, C, L_in = lshape
+        K = wshape[2]
+        L_out = (L_in + 2 * padding - dilation * (K - 1) - 1) // stride + 1
+        if is_cbf16(xc):
+            out = torch.empty((B, C, L_out, 2), dtype=torch.bfloat16, device=xc.device)
+        else:
+            out = torch.empty((B, C, L_out), dtype=xc.dtype, device=xc.device)
+        sp, ds = _current_stream_info(xc.device)
+        load_native().depthwise_conv1d_fwd(
+            _cap(xc, ds), _cap(wc, ds), _cap(bc, ds), _cap(out, ds),
+            int(stride), int(padding), int(dilation), sp,
+        )
+        if any(ctx.needs_input_grad[:3]):
+            ctx.save_for_backward(xc, wc)
+        ctx.has_bias = bias is not None
+        ctx.params = (int(stride), int(padding), int(dilation))
+        ctx.bias_shape = tuple(bias.shape) if bias is not None else None
+        return out
+
+    @staticmethod
+    def backward(ctx: Any, grad_out: torch.Tensor):
+        xc, wc = ctx.saved_tensors
+        goc = _ensure_complex_contiguous(grad_out, "grad_out")
+        gx = torch.empty_like(xc) if ctx.needs_input_grad[0] else None
+        gw = torch.empty_like(wc) if ctx.needs_input_grad[1] else None
+        gb = torch.empty(ctx.bias_shape, dtype=xc.dtype, device=xc.device) if (ctx.has_bias and ctx.needs_input_grad[2]) else None
+        stride, padding, dilation = ctx.params
+        sp, ds = _current_stream_info(xc.device)
+        load_native().depthwise_conv1d_bwd(
+            _cap(goc, ds), _cap(xc, ds), _cap(wc, ds),
+            _cap(gx, ds), _cap(gw, ds), _cap(gb, ds),
+            stride, padding, dilation, sp,
+        )
+        return gx, gw, gb, None, None, None
+
+
 def complex_conv1d(
     x: torch.Tensor,
     weight: torch.Tensor,
@@ -1080,6 +1225,20 @@ def complex_conv1d(
     precision: str = "auto",
 ) -> torch.Tensor:
     p = precision.lower()
+    # Fused CUDA depthwise complex conv1d avoids PyTorch's slow non-cuDNN grouped complex64 fallback
+    if p in ("native", "auto") and use_cuda_native(x) and groups > 1:
+        lshape = _logical_shape(x)
+        wshape = _logical_shape(weight)
+        if (
+            len(lshape) == 3
+            and len(wshape) == 3
+            and lshape[1] == groups
+            and wshape[0] == groups
+            and wshape[1] == 1
+            and x.dtype == weight.dtype
+            and (bias is None or bias.dtype == x.dtype)
+        ):
+            return _ComplexDepthwiseConv1dFn.apply(x, weight, bias, int(stride), int(padding), int(dilation))
     if p in ("native", "auto") and not is_cbf16(x) and x.dtype != torch.complex32:
         return torch.nn.functional.conv1d(x, weight, bias, stride=stride, padding=padding, dilation=dilation, groups=groups)
     mode_3m = p.startswith("3m_")

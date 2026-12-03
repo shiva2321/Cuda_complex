@@ -1377,7 +1377,7 @@ static PyObject* py_nufft2d_es_spread_smem(PyObject* s, PyObject* args) {
 static PyObject* py_nufft3d_es_interp_smem(PyObject* s, PyObject* args) {
     (void)s; PyObject *og, *ot, *opo, *obo, *oo; int J = 4, td = 8, th = 8, tw = 8; float beta = 9.2f; unsigned long long stream = 0;
     if (!PyArg_ParseTuple(args, "OOOOOifiiiK", &og, &ot, &opo, &obo, &oo, &J, &beta, &td, &th, &tw, &stream)) return NULL;
-    UnpackedTensor g, t, po, bo, o;
+    UnpackedTensor g = {0}, t = {0}, po = {0}, bo = {0}, o = {0};
     if (!unpack_tensor_arg(og, 0, &g) || !unpack_tensor_arg(ot, 1, &t) ||
         !unpack_tensor_arg(opo, 3, &po) || !unpack_tensor_arg(obo, 3, &bo) || !unpack_tensor_arg(oo, 0, &o)) {
         release_unpacked(&g); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o); return NULL;
@@ -1390,13 +1390,189 @@ static PyObject* py_nufft3d_es_interp_smem(PyObject* s, PyObject* args) {
 static PyObject* py_nufft3d_es_spread_smem(PyObject* s, PyObject* args) {
     (void)s; PyObject *ov, *ot, *opo, *obo, *oo; int J = 4, td = 8, th = 8, tw = 8; float beta = 9.2f; unsigned long long stream = 0;
     if (!PyArg_ParseTuple(args, "OOOOOifiiiK", &ov, &ot, &opo, &obo, &oo, &J, &beta, &td, &th, &tw, &stream)) return NULL;
-    UnpackedTensor v, t, po, bo, o;
+    UnpackedTensor v = {0}, t = {0}, po = {0}, bo = {0}, o = {0};
     if (!unpack_tensor_arg(ov, 0, &v) || !unpack_tensor_arg(ot, 1, &t) ||
         !unpack_tensor_arg(opo, 3, &po) || !unpack_tensor_arg(obo, 3, &bo) || !unpack_tensor_arg(oo, 0, &o)) {
         release_unpacked(&v); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o); return NULL;
     }
     int32_t rc = cplx_nufft3d_es_spread_smem(&v.desc, &t.desc, &po.desc, &bo.desc, &o.desc, J, beta, td, th, tw, (void*)(uintptr_t)stream);
     release_unpacked(&v); release_unpacked(&t); release_unpacked(&po); release_unpacked(&bo); release_unpacked(&o);
+    return check_rc(rc);
+}
+
+static PyObject* py_adamw_step(PyObject* s, PyObject* args) {
+    (void)s;
+    PyObject *op, *og, *om, *ov;
+    float lr = 1e-3f, beta1 = 0.9f, beta2 = 0.999f, eps = 1e-8f, wd = 0.0f, step_size = 1e-3f, inv_bc2 = 1.0f;
+    int pe = 1;
+    unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOfffffffiK", &op, &og, &om, &ov,
+                          &lr, &beta1, &beta2, &eps, &wd, &step_size, &inv_bc2, &pe, &stream)) return NULL;
+    UnpackedTensor p = {0}, g = {0}, m = {0}, v = {0};
+    if (!unpack_tensor_arg(op, 0, &p) || !unpack_tensor_arg(og, 0, &g) ||
+        !unpack_tensor_arg(om, 1, &m) || !unpack_tensor_arg(ov, 1, &v)) {
+        release_unpacked(&p); release_unpacked(&g); release_unpacked(&m); release_unpacked(&v); return NULL;
+    }
+    int32_t rc = cplx_adamw_step(&p.desc, &g.desc, &m.desc, &v.desc,
+                                 lr, beta1, beta2, eps, wd, step_size, inv_bc2, pe, (void*)(uintptr_t)stream);
+    release_unpacked(&p); release_unpacked(&g); release_unpacked(&m); release_unpacked(&v);
+    return check_rc(rc);
+}
+
+static PyObject* py_adamw_step_multi(PyObject* s, PyObject* args) {
+    (void)s;
+    PyObject *seq_p, *seq_g, *seq_m, *seq_v;
+    float lr = 1e-3f, beta1 = 0.9f, beta2 = 0.999f, eps = 1e-8f, wd = 0.0f, step_size = 1e-3f, inv_bc2 = 1.0f;
+    int pe = 1;
+    unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOfffffffiK", &seq_p, &seq_g, &seq_m, &seq_v,
+                          &lr, &beta1, &beta2, &eps, &wd, &step_size, &inv_bc2, &pe, &stream)) return NULL;
+    Py_ssize_t n = PySequence_Size(seq_p);
+    if (n < 0) return NULL;
+    if (PySequence_Size(seq_g) != n || PySequence_Size(seq_m) != n || PySequence_Size(seq_v) != n) {
+        PyErr_SetString(PyExc_ValueError, "adamw_step_multi sequences must have identical lengths");
+        return NULL;
+    }
+    if (n == 0) Py_RETURN_NONE;
+
+    UnpackedTensor* up = (UnpackedTensor*)PyMem_Calloc((size_t)n, sizeof(UnpackedTensor));
+    UnpackedTensor* ug = (UnpackedTensor*)PyMem_Calloc((size_t)n, sizeof(UnpackedTensor));
+    UnpackedTensor* um = (UnpackedTensor*)PyMem_Calloc((size_t)n, sizeof(UnpackedTensor));
+    UnpackedTensor* uv = (UnpackedTensor*)PyMem_Calloc((size_t)n, sizeof(UnpackedTensor));
+    const cplx_tensor_desc_t** dp = (const cplx_tensor_desc_t**)PyMem_Malloc((size_t)n * sizeof(cplx_tensor_desc_t*));
+    const cplx_tensor_desc_t** dg = (const cplx_tensor_desc_t**)PyMem_Malloc((size_t)n * sizeof(cplx_tensor_desc_t*));
+    const cplx_tensor_desc_t** dm = (const cplx_tensor_desc_t**)PyMem_Malloc((size_t)n * sizeof(cplx_tensor_desc_t*));
+    const cplx_tensor_desc_t** dv = (const cplx_tensor_desc_t**)PyMem_Malloc((size_t)n * sizeof(cplx_tensor_desc_t*));
+    if (!up || !ug || !um || !uv || !dp || !dg || !dm || !dv) {
+        PyMem_Free(up); PyMem_Free(ug); PyMem_Free(um); PyMem_Free(uv);
+        PyMem_Free(dp); PyMem_Free(dg); PyMem_Free(dm); PyMem_Free(dv);
+        return PyErr_NoMemory();
+    }
+
+    int ok = 1;
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        PyObject* ip = PySequence_GetItem(seq_p, i);
+        PyObject* ig = PySequence_GetItem(seq_g, i);
+        PyObject* im = PySequence_GetItem(seq_m, i);
+        PyObject* iv = PySequence_GetItem(seq_v, i);
+        if (!ip || !ig || !im || !iv ||
+            !unpack_tensor_arg(ip, 0, &up[i]) || !unpack_tensor_arg(ig, 0, &ug[i]) ||
+            !unpack_tensor_arg(im, 1, &um[i]) || !unpack_tensor_arg(iv, 1, &uv[i])) {
+            Py_XDECREF(ip); Py_XDECREF(ig); Py_XDECREF(im); Py_XDECREF(iv);
+            ok = 0;
+            break;
+        }
+        Py_DECREF(ip); Py_DECREF(ig); Py_DECREF(im); Py_DECREF(iv);
+        dp[i] = &up[i].desc;
+        dg[i] = &ug[i].desc;
+        dm[i] = &um[i].desc;
+        dv[i] = &uv[i].desc;
+    }
+
+    int32_t rc = 0;
+    if (ok) {
+        rc = cplx_adamw_step_multi((int32_t)n, dp, dg, dm, dv,
+                                   lr, beta1, beta2, eps, wd, step_size, inv_bc2, pe, (void*)(uintptr_t)stream);
+    }
+
+    for (Py_ssize_t i = 0; i < n; ++i) {
+        release_unpacked(&up[i]); release_unpacked(&ug[i]);
+        release_unpacked(&um[i]); release_unpacked(&uv[i]);
+    }
+    PyMem_Free(up); PyMem_Free(ug); PyMem_Free(um); PyMem_Free(uv);
+    PyMem_Free(dp); PyMem_Free(dg); PyMem_Free(dm); PyMem_Free(dv);
+    if (!ok) return NULL;
+    return check_rc(rc);
+}
+
+static PyObject* py_depthwise_conv1d_fwd(PyObject* s, PyObject* args) {
+    (void)s;
+    PyObject *ox, *ow, *ob, *oo;
+    int stride = 1, padding = 0, dilation = 1;
+    unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOiiiK", &ox, &ow, &ob, &oo, &stride, &padding, &dilation, &stream)) return NULL;
+    UnpackedTensor x = {0}, w = {0}, b = {0}, o = {0};
+    const cplx_tensor_desc_t* pb = NULL;
+    if (!unpack_tensor_arg(ox, 0, &x) || !unpack_tensor_arg(ow, 0, &w) ||
+        !unpack_optional(ob, 0, &b, &pb) || !unpack_tensor_arg(oo, 0, &o)) {
+        release_unpacked(&x); release_unpacked(&w); release_unpacked(&b); release_unpacked(&o); return NULL;
+    }
+    int32_t rc = cplx_depthwise_conv1d_fwd(&x.desc, &w.desc, pb, &o.desc, stride, padding, dilation, (void*)(uintptr_t)stream);
+    release_unpacked(&x); release_unpacked(&w); release_unpacked(&b); release_unpacked(&o);
+    return check_rc(rc);
+}
+
+static PyObject* py_depthwise_conv1d_bwd(PyObject* s, PyObject* args) {
+    (void)s;
+    PyObject *ogo, *ox, *ow, *ogx, *ogw, *ogb;
+    int stride = 1, padding = 0, dilation = 1;
+    unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOOOiiiK", &ogo, &ox, &ow, &ogx, &ogw, &ogb, &stride, &padding, &dilation, &stream)) return NULL;
+    UnpackedTensor go = {0}, x = {0}, w = {0}, gx = {0}, gw = {0}, gb = {0};
+    const cplx_tensor_desc_t *pgx = NULL, *pgw = NULL, *pgb = NULL;
+    if (!unpack_tensor_arg(ogo, 0, &go) || !unpack_tensor_arg(ox, 0, &x) || !unpack_tensor_arg(ow, 0, &w) ||
+        !unpack_optional(ogx, 0, &gx, &pgx) || !unpack_optional(ogw, 0, &gw, &pgw) || !unpack_optional(ogb, 0, &gb, &pgb)) {
+        release_unpacked(&go); release_unpacked(&x); release_unpacked(&w);
+        release_unpacked(&gx); release_unpacked(&gw); release_unpacked(&gb); return NULL;
+    }
+    int32_t rc = cplx_depthwise_conv1d_bwd(&go.desc, &x.desc, &w.desc, pgx, pgw, pgb, stride, padding, dilation, (void*)(uintptr_t)stream);
+    release_unpacked(&go); release_unpacked(&x); release_unpacked(&w);
+    release_unpacked(&gx); release_unpacked(&gw); release_unpacked(&gb);
+    return check_rc(rc);
+}
+
+static PyObject* py_selective_scan_fwd(PyObject* s, PyObject* args) {
+    (void)s;
+    PyObject *or_, *odt, *oi, *obo, *ov, *oh0, *oo;
+    float r_min = 0.05f, r_max = 0.995f, theta_scale = 1.5707963f;
+    unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOOOOfffK", &or_, &odt, &oi, &obo, &ov, &oh0, &oo,
+                          &r_min, &r_max, &theta_scale, &stream)) return NULL;
+    UnpackedTensor rr = {0}, dt = {0}, ir = {0}, bo = {0}, vin = {0}, h0 = {0}, o = {0};
+    const cplx_tensor_desc_t* ph0 = NULL;
+    if (!unpack_tensor_arg(or_, 1, &rr) || !unpack_tensor_arg(odt, 1, &dt) || !unpack_tensor_arg(oi, 1, &ir) ||
+        !unpack_tensor_arg(obo, 1, &bo) || !unpack_tensor_arg(ov, 0, &vin) ||
+        !unpack_optional(oh0, 0, &h0, &ph0) || !unpack_tensor_arg(oo, 0, &o)) {
+        release_unpacked(&rr); release_unpacked(&dt); release_unpacked(&ir); release_unpacked(&bo);
+        release_unpacked(&vin); release_unpacked(&h0); release_unpacked(&o); return NULL;
+    }
+    int32_t rc = cplx_selective_scan_fwd(&rr.desc, &dt.desc, &ir.desc, &bo.desc, &vin.desc, ph0, &o.desc,
+                                         r_min, r_max, theta_scale, (void*)(uintptr_t)stream);
+    release_unpacked(&rr); release_unpacked(&dt); release_unpacked(&ir); release_unpacked(&bo);
+    release_unpacked(&vin); release_unpacked(&h0); release_unpacked(&o);
+    return check_rc(rc);
+}
+
+static PyObject* py_selective_scan_bwd(PyObject* s, PyObject* args) {
+    (void)s;
+    PyObject *or_, *odt, *oi, *obo, *ov, *ohf, *oh0, *ogh;
+    PyObject *ogr, *ogdt, *ogi, *ogbo, *ogv, *ogh0;
+    float r_min = 0.05f, r_max = 0.995f, theta_scale = 1.5707963f;
+    unsigned long long stream = 0;
+    if (!PyArg_ParseTuple(args, "OOOOOOOOOOOOOOfffK",
+                          &or_, &odt, &oi, &obo, &ov, &ohf, &oh0, &ogh,
+                          &ogr, &ogdt, &ogi, &ogbo, &ogv, &ogh0,
+                          &r_min, &r_max, &theta_scale, &stream)) return NULL;
+    UnpackedTensor rr = {0}, dt = {0}, ir = {0}, bo = {0}, vin = {0}, hf = {0}, h0 = {0}, gh = {0};
+    UnpackedTensor gr = {0}, gdt = {0}, gi = {0}, gbo = {0}, gv = {0}, gh0 = {0};
+    const cplx_tensor_desc_t *ph0 = NULL, *pgbo = NULL, *pgh0 = NULL;
+    if (!unpack_tensor_arg(or_, 1, &rr) || !unpack_tensor_arg(odt, 1, &dt) || !unpack_tensor_arg(oi, 1, &ir) ||
+        !unpack_tensor_arg(obo, 1, &bo) || !unpack_tensor_arg(ov, 0, &vin) || !unpack_tensor_arg(ohf, 0, &hf) ||
+        !unpack_optional(oh0, 0, &h0, &ph0) || !unpack_tensor_arg(ogh, 0, &gh) ||
+        !unpack_tensor_arg(ogr, 1, &gr) || !unpack_tensor_arg(ogdt, 1, &gdt) || !unpack_tensor_arg(ogi, 1, &gi) ||
+        !unpack_optional(ogbo, 1, &gbo, &pgbo) || !unpack_tensor_arg(ogv, 0, &gv) || !unpack_optional(ogh0, 0, &gh0, &pgh0)) {
+        release_unpacked(&rr); release_unpacked(&dt); release_unpacked(&ir); release_unpacked(&bo);
+        release_unpacked(&vin); release_unpacked(&hf); release_unpacked(&h0); release_unpacked(&gh);
+        release_unpacked(&gr); release_unpacked(&gdt); release_unpacked(&gi); release_unpacked(&gbo);
+        release_unpacked(&gv); release_unpacked(&gh0); return NULL;
+    }
+    int32_t rc = cplx_selective_scan_bwd(&rr.desc, &dt.desc, &ir.desc, &bo.desc, &vin.desc, &hf.desc, ph0, &gh.desc,
+                                         &gr.desc, &gdt.desc, &gi.desc, pgbo, &gv.desc, pgh0,
+                                         r_min, r_max, theta_scale, (void*)(uintptr_t)stream);
+    release_unpacked(&rr); release_unpacked(&dt); release_unpacked(&ir); release_unpacked(&bo);
+    release_unpacked(&vin); release_unpacked(&hf); release_unpacked(&h0); release_unpacked(&gh);
+    release_unpacked(&gr); release_unpacked(&gdt); release_unpacked(&gi); release_unpacked(&gbo);
+    release_unpacked(&gv); release_unpacked(&gh0);
     return check_rc(rc);
 }
 
@@ -1486,6 +1662,12 @@ static PyMethodDef methods[] = {
     {"nufft2d_es_spread_smem", py_nufft2d_es_spread_smem, METH_VARARGS, NULL},
     {"nufft3d_es_interp_smem", py_nufft3d_es_interp_smem, METH_VARARGS, NULL},
     {"nufft3d_es_spread_smem", py_nufft3d_es_spread_smem, METH_VARARGS, NULL},
+    {"adamw_step", py_adamw_step, METH_VARARGS, NULL},
+    {"adamw_step_multi", py_adamw_step_multi, METH_VARARGS, NULL},
+    {"depthwise_conv1d_fwd", py_depthwise_conv1d_fwd, METH_VARARGS, NULL},
+    {"depthwise_conv1d_bwd", py_depthwise_conv1d_bwd, METH_VARARGS, NULL},
+    {"selective_scan_fwd", py_selective_scan_fwd, METH_VARARGS, NULL},
+    {"selective_scan_bwd", py_selective_scan_bwd, METH_VARARGS, NULL},
     {NULL, NULL, 0, NULL},
 };
 
