@@ -28,6 +28,7 @@ if importlib.util.find_spec("torch") is not None:
     from . import quantum as quantum
     from . import radar as radar
     from . import spectral as spectral
+    from . import special as special
     from . import vsa as vsa
     from . import wave as wave
     from ._custom_ops import register_custom_ops
