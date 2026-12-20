@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import math
 
-import numpy as np
 import torch
 
 __all__ = ["wofz", "erf", "erfc", "erfcx", "loggamma", "gamma"]
@@ -21,19 +20,19 @@ __all__ = ["wofz", "erf", "erfc", "erfcx", "loggamma", "gamma"]
 _SQRT_PI = math.sqrt(math.pi)
 
 
-def _weideman_coeffs(n: int) -> tuple[float, np.ndarray]:
+def _weideman_coeffs(n: int) -> tuple[float, torch.Tensor]:
     """Weideman (SIAM Rev. 1994) rational-expansion coefficients for the Faddeeva function."""
     m = 2 * n
     m2 = 2 * m
-    k = np.arange(-m + 1, m)
+    k = torch.arange(-m + 1, m, dtype=torch.float64)
     length = math.sqrt(n / math.sqrt(2.0))
     theta = k * math.pi / m
-    t = length * np.tan(theta / 2.0)
-    f = np.exp(-(t**2)) * (length**2 + t**2)
-    f = np.concatenate(([0.0], f))
-    a = np.real(np.fft.fft(np.fft.fftshift(f))) / m2
-    a = a[1 : n + 1][::-1]
-    return length, a.copy()
+    t = length * torch.tan(theta / 2.0)
+    f = torch.exp(-(t**2)) * (length**2 + t**2)
+    f = torch.cat([torch.zeros(1, dtype=torch.float64), f])
+    a = torch.fft.fft(torch.fft.fftshift(f)).real / m2
+    a = torch.flip(a[1 : n + 1], dims=[0])
+    return length, a.clone()
 
 
 _N_WEIDEMAN = 36
@@ -64,7 +63,7 @@ def _wofz_upper(z: torch.Tensor) -> torch.Tensor:
     iz = 1j * z
     den = L - iz
     Z = (L + iz) / den
-    a = torch.as_tensor(_A, dtype=torch.float64, device=z.device)
+    a = _A.to(z.device)
     p = torch.zeros_like(z) + a[0]
     for c in a[1:]:
         p = p * Z + c
